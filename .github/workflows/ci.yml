@@ -35,16 +35,18 @@ jobs:
         with:
           python-version: "3.13"
       - name: Install Python dependencies
-        run: uv pip install --system -e ".[dev]"
+        run: |
+          uv venv --python 3.13 .venv
+          uv pip install --python .venv/bin/python -e ".[dev]"
       - name: Create test database
         run: |
           psql "$DATABASE_ADMIN_URL" -c "CREATE DATABASE open_disclosure_portal_test OWNER odp_admin;"
       - name: Run migrations on primary and test databases
         run: |
-          python -m db.migrate
-          DATABASE_ADMIN_URL="$DATABASE_TEST_ADMIN_URL" python -m db.migrate
+          .venv/bin/python -m db.migrate
+          DATABASE_ADMIN_URL="$DATABASE_TEST_ADMIN_URL" .venv/bin/python -m db.migrate
       - name: Run pytest suite (excluding live local-cache test)
-        run: pytest -v -k "not test_live_open_disclosure_portal_2026_ingest_and_zero_bug and not test_cached_2026_bulk_schemas_and_bounded_reconcile"
+        run: .venv/bin/pytest -v -k "not test_live_open_disclosure_portal_2026_ingest_and_zero_bug and not test_cached_2026_bulk_schemas_and_bounded_reconcile"
 
   frontend-build:
     runs-on: ubuntu-latest

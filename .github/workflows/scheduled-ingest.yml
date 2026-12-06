@@ -56,7 +56,9 @@ jobs:
         with:
           python-version: "3.13"
       - name: Install Python dependencies
-        run: uv pip install --system -e "."
+        run: |
+          uv venv --python 3.13 .venv
+          uv pip install --python .venv/bin/python -e "."
 
       - name: Determine run mode
         id: mode
@@ -82,13 +84,13 @@ jobs:
           fi
 
       - name: Ensure Neon migrations & odp_portal_ro grants
-        run: python -m db.migrate
+        run: .venv/bin/python -m db.migrate
 
       - name: Verified Tier — Massachusetts OCPF
         if: steps.mode.outputs.run_verified == 'true' && (steps.mode.outputs.source == 'all' || steps.mode.outputs.source == 'ma_ocpf')
         run: |
-          python -m odp.cli ingest --source ma_ocpf --year "${{ steps.mode.outputs.year }}" --backfill-amendments 25 | tee /tmp/cadence-ma-verified.json
-          python -m odp.cli run-detectors --source ma_ocpf --year "${{ steps.mode.outputs.year }}" | tee /tmp/cadence-ma-detectors.json
+          .venv/bin/python -m odp.cli ingest --source ma_ocpf --year "${{ steps.mode.outputs.year }}" --backfill-amendments 25 | tee /tmp/cadence-ma-verified.json
+          .venv/bin/python -m odp.cli run-detectors --source ma_ocpf --year "${{ steps.mode.outputs.year }}" | tee /tmp/cadence-ma-detectors.json
 
       - name: Verified Tier — Texas TEC
         if: steps.mode.outputs.run_verified == 'true' && (steps.mode.outputs.source == 'all' || steps.mode.outputs.source == 'tx_tec')
@@ -97,17 +99,17 @@ jobs:
           if [ -n "${{ steps.mode.outputs.tx_limit }}" ]; then
             EXTRA_ARGS="--limit-reports ${{ steps.mode.outputs.tx_limit }}"
           fi
-          python -m odp.cli ingest --source tx_tec --year "${{ steps.mode.outputs.year }}" --backfill-amendments 0 $EXTRA_ARGS | tee /tmp/cadence-tx-verified.json
-          python -m odp.cli run-detectors --source tx_tec --year "${{ steps.mode.outputs.year }}" | tee /tmp/cadence-tx-detectors.json
+          .venv/bin/python -m odp.cli ingest --source tx_tec --year "${{ steps.mode.outputs.year }}" --backfill-amendments 0 $EXTRA_ARGS | tee /tmp/cadence-tx-verified.json
+          .venv/bin/python -m odp.cli run-detectors --source tx_tec --year "${{ steps.mode.outputs.year }}" | tee /tmp/cadence-tx-detectors.json
 
       - name: Fast Tier — Massachusetts OCPF recent poll
         if: steps.mode.outputs.run_fast == 'true' && (steps.mode.outputs.source == 'all' || steps.mode.outputs.source == 'ma_ocpf')
         run: |
-          python -m odp.cli poll-fast --source ma_ocpf --limit 100 | tee /tmp/cadence-ma-fast.json
+          .venv/bin/python -m odp.cli poll-fast --source ma_ocpf --limit 100 | tee /tmp/cadence-ma-fast.json
 
       - name: Verify reconciliation invariant (our_bug = 0)
         run: |
-          python -m odp.cli verify-reconciliation | tee /tmp/reconciliation-audit.json
+          .venv/bin/python -m odp.cli verify-reconciliation | tee /tmp/reconciliation-audit.json
 
       - name: Upload cadence & audit artifact
         if: always()
