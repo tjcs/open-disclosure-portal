@@ -29,6 +29,7 @@ web/.next/
 web/out/
 web/playwright-report/
 web/test-results/
+*.tsbuildinfo
 
 # OS / Editor
 .DS_Store

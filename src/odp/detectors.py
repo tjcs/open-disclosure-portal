@@ -25,50 +25,73 @@ def sync_expected_filings(
     rules: Sequence[ExpectedFilingRule],
     adapter: StateAdapter | None = None,
 ) -> int:
-    """Upsert expected filing calendar rules into expected_filings."""
+    """Upsert expected filing calendar rules into expected_filings using batched executemany."""
     if not rules:
         return 0
-    count = 0
+    seen_cids: set[str] = set()
+    stub_rows: list[tuple[Any, ...]] = []
     for rule in rules:
+        if rule.committee_ns_id in seen_cids:
+            continue
+        seen_cids.add(rule.committee_ns_id)
         filer_id = rule.committee_ns_id.split(":")[-1]
-        ensure_stub_committee(
-            conn,
-            source_system=rule.source_system,
-            committee_ns_id=rule.committee_ns_id,
-            agency_filer_id=filer_id,
-            official_url=(adapter.official_committee_url(filer_id) if adapter else ""),
-        )
-        with conn.cursor() as cur:
-            cur.execute(
-                """
-                INSERT INTO expected_filings (
-                  source_system, committee_ns_id, report_family, filing_year,
-                  period_start, period_end, due_at, export_lag_grace_hours,
-                  status, source_note
-                )
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                ON CONFLICT (source_system, committee_ns_id, report_family, filing_year, due_at)
-                DO UPDATE SET
-                  period_start = COALESCE(EXCLUDED.period_start, expected_filings.period_start),
-                  period_end = COALESCE(EXCLUDED.period_end, expected_filings.period_end),
-                  export_lag_grace_hours = EXCLUDED.export_lag_grace_hours,
-                  source_note = COALESCE(EXCLUDED.source_note, expected_filings.source_note);
-                """,
-                (
-                    rule.source_system,
-                    rule.committee_ns_id,
-                    rule.report_family,
-                    rule.filing_year,
-                    rule.period_start,
-                    rule.period_end,
-                    rule.due_at,
-                    rule.export_lag_grace_hours,
-                    rule.status_hint or "upcoming",
-                    rule.source_note,
-                ),
+        stub_rows.append(
+            (
+                rule.committee_ns_id,
+                rule.source_system,
+                filer_id,
+                f"Committee {filer_id}",
+                "non_registered",
+                adapter.official_committee_url(filer_id) if adapter else "",
             )
-            count += cur.rowcount or 0
-    return count
+        )
+
+    ef_rows = [
+        (
+            rule.source_system,
+            rule.committee_ns_id,
+            rule.report_family,
+            rule.filing_year,
+            rule.period_start,
+            rule.period_end,
+            rule.due_at,
+            rule.export_lag_grace_hours,
+            rule.status_hint or "upcoming",
+            rule.source_note,
+        )
+        for rule in rules
+    ]
+
+    with conn.cursor() as cur:
+        cur.executemany(
+            """
+            INSERT INTO committees (
+              committee_ns_id, source_system, agency_filer_id, name,
+              committee_type, official_url
+            )
+            VALUES (%s, %s, %s, %s, %s, %s)
+            ON CONFLICT (committee_ns_id) DO NOTHING;
+            """,
+            stub_rows,
+        )
+        cur.executemany(
+            """
+            INSERT INTO expected_filings (
+              source_system, committee_ns_id, report_family, filing_year,
+              period_start, period_end, due_at, export_lag_grace_hours,
+              status, source_note
+            )
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            ON CONFLICT (source_system, committee_ns_id, report_family, filing_year, due_at)
+            DO UPDATE SET
+              period_start = COALESCE(EXCLUDED.period_start, expected_filings.period_start),
+              period_end = COALESCE(EXCLUDED.period_end, expected_filings.period_end),
+              export_lag_grace_hours = EXCLUDED.export_lag_grace_hours,
+              source_note = COALESCE(EXCLUDED.source_note, expected_filings.source_note);
+            """,
+            ef_rows,
+        )
+    return len(ef_rows)
 
 
 def detect_missing_late_filers(
@@ -359,6 +382,27 @@ def run_all_detectors(
     """Run all newsroom detectors for a jurisdiction."""
     now_ts = as_of or datetime.now(timezone.utc)
     if adapter is not None:
+        if (
+            hasattr(adapter, "_active_committee_ns_ids")
+            and not getattr(adapter, "_active_committee_ns_ids")
+        ):
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT committee_ns_id
+                    FROM committees
+                    WHERE source_system = %s
+                      AND is_active
+                    ORDER BY committee_ns_id
+                    LIMIT 250;
+                    """,
+                    (source_system,),
+                )
+                setattr(
+                    adapter,
+                    "_active_committee_ns_ids",
+                    [row["committee_ns_id"] for row in cur.fetchall()],
+                )
         rules = adapter.expected_filing_calendar(cycle_year or now_ts.year)
         sync_expected_filings(conn, rules=rules, adapter=adapter)
 

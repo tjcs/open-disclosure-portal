@@ -54,6 +54,7 @@ OUT_OF_SCOPE_REPORT_FAMILIES = frozenset(
         "ie_misc",
         "special_session",
         "unexpended",
+        "caucus",
     }
 )
 
@@ -101,13 +102,31 @@ def apply_line_classification_rules(
 
         # Texas TEC schedule accounting rules:
         # - Direct campaign expenditure beneficiary rows (ie_direct / cand.csv) attach to an EXPN row -> subitem
-        # - Non-political expenditures (I), investments (F3), loans (E/EJ/EL/ES/L), pledges (B/BJ/D),
-        #   credits (K), and travel (T) are excluded from political contribution/expenditure cover sums
+        # - Non-political expenditures (I), investments (F3), unexpended (COHUC2/SPKUCFS), loans (E/EJ/EL/ES/L),
+        #   pledges (B/BJ/BJSS/BSS/D), credits (K), and travel (T) are excluded from political cover sums
+        # - Schedule F2/F4 rows flagged politicalExpendCd='N' are already marked is_excluded_from_cover=True by parser
         if eff_source == "tx_tec":
             if line.schedule == "ie_direct":
                 is_subitem = True
                 is_excluded = True
-            if line.tx_code in ("I", "F3", "E", "EJ", "EL", "ES", "L", "B", "BJ", "BJSS", "BSS", "D", "K", "T"):
+            if line.tx_code in (
+                "I",
+                "F3",
+                "COHUC2",
+                "SPKUCFS",
+                "E",
+                "EJ",
+                "EL",
+                "ES",
+                "L",
+                "B",
+                "BJ",
+                "BJSS",
+                "BSS",
+                "D",
+                "K",
+                "T",
+            ):
                 is_excluded = True
 
         if is_subitem != line.is_subitem or is_excluded != line.is_excluded_from_cover:
@@ -259,8 +278,12 @@ def _classify_side(
         -inkind_offset_cents,
     }
     delta_after_unitemized = cover_total_cents - (effective_itemized_sum + effective_unitemized)
+    paper_keyed_only = "paper_keyed_only" in excluded_schedules
+    caucus_member_dues = side == "raised" and "caucus_member_dues" in excluded_schedules
     if (
         has_quarantined_schedule
+        or paper_keyed_only
+        or caucus_member_dues
         or (delta_after_unitemized != 0 and delta_after_unitemized in possible_excluded_offsets)
         or (raw_gap != 0 and raw_gap in possible_excluded_offsets)
         or (
@@ -268,6 +291,18 @@ def _classify_side(
             and (excluded_sum_cents != 0 or subitem_sum_cents != 0 or cover_total_cents == 0)
         )
     ):
+        if paper_keyed_only:
+            excl_reason = (
+                f"{side}: paper-filed report (sourceCategoryCd=KEYED); agency bulk export contains "
+                "cover-sheet totals only without electronic line-item schedules"
+            )
+        elif caucus_member_dues:
+            excl_reason = (
+                f"{side}: legislative caucus Schedule AL itemizes non-caucus contributions only; "
+                "caucus-member dues are excluded from itemized schedule export"
+            )
+        else:
+            excl_reason = f"{side}: delta explained by excluded/sub-item/out-of-scope schedule lines"
         return SideReconciliation(
             side=side,
             cover_total_cents=cover_total_cents,
@@ -277,7 +312,7 @@ def _classify_side(
             agency_itemized_total_cents=agency_itemized_total_cents,
             gap_cents=raw_gap,
             gap_class="out_of_scope_schedule",
-            reason=f"{side}: delta explained by excluded/sub-item/out-of-scope schedule lines",
+            reason=excl_reason,
         )
 
     # 4. Filer arithmetic check:

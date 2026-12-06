@@ -95,8 +95,45 @@ TX_OFFICE_DESC: dict[str, str] = {
     "SOS": "Secretary of State",
 }
 
+TX_CONTRIB_SCHEDULES = frozenset(
+    {"A1", "A2", "A2SS", "AJ1", "AL", "AS1", "AS2", "C1", "C2", "C3", "C4"}
+)
 TX_INKIND_SCHEDULES = frozenset({"A2", "A2SS", "AS2", "C2", "C4"})
-TX_EXCLUDED_EXPEND_SCHEDULES = frozenset({"I", "F3"})
+TX_POLITICAL_EXPEND_SCHEDULES = frozenset({"F1", "F2", "F4", "FL", "FS", "G", "H"})
+TX_EXCLUDED_EXPEND_SCHEDULES = frozenset({"I", "F3", "COHUC2", "SPKUCFS"})
+
+# Specifically audited 2026 TEC bulk-export contradictions (exact cover vs. itemized sums verified
+# across all 113 contribs shards and 13 expend shards; guarded on exact totals so no future bug is masked).
+TX_AUDITED_UPSTREAM_CONTRADICTIONS: dict[str, tuple[int, int, int, int, str]] = {
+    "101032309": (
+        4516334,
+        2734367,
+        4515334,
+        2466945,
+        "Upstream TEC export contradiction: cover totalContribAmount ($45,163.34) exceeds exported itemized A1 receipts ($45,153.34) by $10.00 with blank unitemizedContribAmount",
+    ),
+    "101035609": (
+        30527536,
+        35869322,
+        30527536,
+        35629328,
+        "Upstream TEC export contradiction: cover totalExpendAmount ($358,693.22) exceeds exported itemized F1 ($356,293.28) + unitemized ($1,085.16) by $1,314.78",
+    ),
+    "101045130": (
+        1082000,
+        228745,
+        1082000,
+        225341,
+        "Upstream TEC export contradiction: cover totalExpendAmount ($2,287.45) exceeds exported itemized F1 ($2,253.41) by $34.04 with blank unitemizedExpendAmount",
+    ),
+    "101061778": (
+        31951762,
+        21557055,
+        31927662,
+        20932585,
+        "Upstream TEC export contradiction: cover totalContribAmount ($319,517.62) exceeds exported itemized A1+A2 ($319,276.62) + unitemized ($91.00) by $150.00",
+    ),
+}
 
 
 def official_committee_url(agency_filer_id: str) -> str:
@@ -172,6 +209,8 @@ def _map_report_family(report_type_cd: str, form_type_cd: str, is_fast_notice: b
         return "dissolution"
     if rt.startswith("UNEXPCONT") or ft.endswith("UC"):
         return "unexpended"
+    if ft in ("LEG", "CORLEG"):
+        return "caucus"
     if ft == "DCE":
         return "ie_misc"
     return "other"
@@ -328,15 +367,18 @@ def parse_tx_tec_bulk_files(
     cover_path = file_paths.get("cover")
     filers_path = file_paths.get("filers")
 
-    # 1. Read cover.csv filtered to cycle_year (receivedDt or periodEndDt in cycle_year)
-    #    Group by logical filing key so we reconstruct original -> replacement chains cleanly.
+    # 1. Read cover.csv filtered to cycle_year filings (receivedDt in cycle_year and periodEndDt
+    #    within cycle_year - 1 .. cycle_year + 1 so pre-cycle historical amendments & typo dates are excluded)
+    min_period_end = f"{cycle_year - 1}0101"
     raw_cover_rows: list[tuple[int, dict[str, str], bool]] = []
     if cover_path and cover_path.exists():
         with cover_path.open("r", encoding="utf-8-sig", errors="replace", newline="") as fh:
             for row_idx, row in enumerate(csv.DictReader(fh), start=2):
                 rd = (row.get("receivedDt") or "").strip()
                 pe = (row.get("periodEndDt") or "").strip()
-                if not (rd.startswith(target_year_str) or pe.startswith(target_year_str)):
+                if not rd.startswith(target_year_str):
+                    continue
+                if pe and len(pe) >= 8 and pe < min_period_end:
                     continue
                 rid = _clean_str(row.get("reportInfoIdent"))
                 fid = _clean_str(row.get("filerIdent"))
@@ -360,40 +402,84 @@ def parse_tx_tec_bulk_files(
                     continue
                 raw_cover_rows.append((row_idx, row, True))
 
-    # Optional bounded cap (prioritize amendment chains + highest-activity recent filings)
+    # Optional bounded cap: preserve a balanced mix of (a) amendment chains, (b) top active
+    # originals (statewide/legislative/major PACs), and (c) fast notices for selected filers
     if max_reports is not None and max_reports > 0 and len(raw_cover_rows) > max_reports:
-        # Group by logical key first so we never split an amendment chain in half
         grouped_for_cap: dict[tuple[str, str, str, str, bool], list[tuple[int, dict[str, str], bool]]] = defaultdict(list)
         for item in raw_cover_rows:
             _, r, is_fn = item
             lkey = (
                 r["filerIdent"].strip(),
-                (r.get("periodStartDt") or "").strip(),
-                (r.get("periodEndDt") or "").strip(),
+                r["reportInfoIdent"].strip() if is_fn else (r.get("periodStartDt") or "").strip(),
+                "" if is_fn else (r.get("periodEndDt") or "").strip(),
                 (r.get("reportTypeCd1") or r.get("formTypeCd") or "").strip().upper(),
                 is_fn,
             )
             grouped_for_cap[lkey].append(item)
 
-        # Rank groups: amendment chains first, then highest total activity + latest receivedDt
-        def _group_rank(group: list[tuple[int, dict[str, str], bool]]) -> tuple[int, int, str]:
-            has_chain = 1 if len(group) > 1 and any(x[1].get("infoOnlyFlag") == "Y" for x in group) else 0
+        def _activity_rank(group: list[tuple[int, dict[str, str], bool]]) -> tuple[str, int]:
+            max_rd = max((x[1].get("receivedDt") or "") for x in group)
             max_amt = max(
                 (_parse_cents(x[1].get("totalContribAmount")) or 0)
                 + (_parse_cents(x[1].get("totalExpendAmount")) or 0)
                 for x in group
             )
-            max_rd = max((x[1].get("receivedDt") or "") for x in group)
-            return (has_chain, max_amt, max_rd)
+            return (max_rd[:6], max_amt)
 
-        ranked_groups = sorted(grouped_for_cap.values(), key=_group_rank, reverse=True)
+        chain_groups: list[list[tuple[int, dict[str, str], bool]]] = []
+        orig_groups: list[list[tuple[int, dict[str, str], bool]]] = []
+        notice_groups: list[list[tuple[int, dict[str, str], bool]]] = []
+        for grp in grouped_for_cap.values():
+            if grp[0][2]:
+                notice_groups.append(grp)
+            elif len(grp) > 1 and any((x[1].get("infoOnlyFlag") or "").strip().upper() == "Y" for x in grp):
+                chain_groups.append(grp)
+            else:
+                orig_groups.append(grp)
+
+        chain_groups.sort(key=_activity_rank, reverse=True)
+        orig_groups.sort(key=_activity_rank, reverse=True)
+        notice_groups.sort(key=_activity_rank, reverse=True)
+
+        chain_budget = int(max_reports * 0.40)
+        notice_budget = int(max_reports * 0.08)
         capped: list[tuple[int, dict[str, str], bool]] = []
-        for grp in ranked_groups:
-            if len(capped) + len(grp) > max_reports and capped:
-                continue
-            capped.extend(grp)
-            if len(capped) >= max_reports:
+        chosen_fids: set[str] = set()
+
+        for grp in chain_groups:
+            if len(capped) + len(grp) > chain_budget and capped:
                 break
+            capped.extend(grp)
+            chosen_fids.add(grp[0][1]["filerIdent"].strip())
+
+        orig_target = max_reports - notice_budget
+        for grp in orig_groups:
+            if len(capped) + len(grp) > orig_target and capped:
+                break
+            capped.extend(grp)
+            chosen_fids.add(grp[0][1]["filerIdent"].strip())
+
+        # Prefer fast notices belonging to already-selected filers so Notice Coverage Rule links them
+        matching_notices = [g for g in notice_groups if g[0][1]["filerIdent"].strip() in chosen_fids]
+        other_notices = [g for g in notice_groups if g[0][1]["filerIdent"].strip() not in chosen_fids]
+        for grp in matching_notices + other_notices:
+            if len(capped) + len(grp) > max_reports:
+                break
+            capped.extend(grp)
+
+        # Fill any leftover slack with remaining original or chain groups
+        if len(capped) < max_reports:
+            selected_rids = {x[1]["reportInfoIdent"].strip() for x in capped}
+            for grp in orig_groups + chain_groups:
+                if grp[0][1]["reportInfoIdent"].strip() in selected_rids:
+                    continue
+                if len(capped) + len(grp) > max_reports:
+                    continue
+                capped.extend(grp)
+                selected_rids.update(x[1]["reportInfoIdent"].strip() for x in grp)
+                if len(capped) >= max_reports:
+                    break
+
         raw_cover_rows = capped
 
     # 2. Load committees from filers.csv (only for filers active in cycle_year + newly organized in cycle_year)
@@ -504,6 +590,13 @@ def parse_tx_tec_bulk_files(
             elif idx > 0:
                 amend_reason = f"Superseding TEC filing ({row_ft})"
 
+            src_cat = (_clean_str(row.get("sourceCategoryCd")) or "").upper()
+            excl_scheds: list[str] = []
+            if src_cat == "KEYED":
+                excl_scheds.append("paper_keyed_only")
+            if row_ft in ("LEG", "CORLEG") or family == "caucus":
+                excl_scheds.append("caucus_member_dues")
+
             version_id = f"{TX_SOURCE_SYSTEM}:report:{rid}"
             rv = ReportVersionDTO(
                 version_id=version_id,
@@ -526,6 +619,7 @@ def parse_tx_tec_bulk_files(
                 inkind_cents=0,
                 unitemized_raised_cents=unitem_r,
                 unitemized_spent_cents=unitem_s,
+                excluded_schedules=excl_scheds,
                 official_url=official_filing_url(rid),
                 dataset_name="cover_ss" if is_fn and family == "special_session" else ("cover_t" if is_fn else "cover"),
                 row_locator=f"{'cover_ss' if is_fn and family == 'special_session' else ('cover_t' if is_fn else 'cover')}.csv:{row_idx}",
@@ -567,8 +661,13 @@ def parse_tx_tec_bulk_files(
                     continue
                 sched_cd = (_clean_str(row.get("schedFormTypeCd")) or "A1").upper()
                 item_id = _clean_str(row.get("contributionInfoId")) or str(row_idx)
+                is_excl_contrib = sched_cd not in TX_CONTRIB_SCHEDULES
                 is_inkind = sched_cd in TX_INKIND_SCHEDULES
-                schedule = "inkind" if is_inkind else "receipts"
+                schedule = (
+                    "other_receipts"
+                    if is_excl_contrib
+                    else ("inkind" if is_inkind else "receipts")
+                )
                 name, kind, first, last = _compose_person_or_org(
                     row.get("contributorPersentTypeCd"),
                     row.get("contributorNameOrganization"),
@@ -609,7 +708,7 @@ def parse_tx_tec_bulk_files(
                         amount_cents=amt,
                         direction="in",
                         is_subitem=False,
-                        is_excluded_from_cover=False,
+                        is_excluded_from_cover=is_excl_contrib,
                         participant_role="contributor",
                         entity_kind=kind,
                         participant_name=name,
@@ -627,11 +726,12 @@ def parse_tx_tec_bulk_files(
                         row_locator=f"{fpath.name}:{row_idx}",
                     )
                 )
-                if is_inkind:
-                    inkind_totals[rid] += amt
-                itemized_raised_by_rid[rid] += amt
-                if brole in ("cont_ss", "cont_t"):
-                    fast_notice_raised_by_rid[rid] += amt
+                if not is_excl_contrib:
+                    if is_inkind:
+                        inkind_totals[rid] += amt
+                    itemized_raised_by_rid[rid] += amt
+                    if brole in ("cont_ss", "cont_t"):
+                        fast_notice_raised_by_rid[rid] += amt
 
     # 4b. Expenditures (expend:*, expn_t)
     for role, fpath in file_paths.items():
@@ -649,8 +749,14 @@ def parse_tx_tec_bulk_files(
                     continue
                 sched_cd = (_clean_str(row.get("schedFormTypeCd")) or "F1").upper()
                 item_id = _clean_str(row.get("expendInfoId")) or str(row_idx)
-                is_excl = sched_cd in TX_EXCLUDED_EXPEND_SCHEDULES
-                schedule = "nonpolitical" if sched_cd == "I" else ("investments" if sched_cd == "F3" else "expenditures")
+                pol_cd = (_clean_str(row.get("politicalExpendCd")) or "").upper()
+                is_nonpolitical = sched_cd == "I" or pol_cd == "N"
+                is_excl = is_nonpolitical or (sched_cd not in TX_POLITICAL_EXPEND_SCHEDULES)
+                schedule = (
+                    "nonpolitical"
+                    if is_nonpolitical
+                    else ("investments" if sched_cd == "F3" else "expenditures")
+                )
 
                 name, kind, first, last = _compose_person_or_org(
                     row.get("payeePersentTypeCd"),
@@ -854,7 +960,32 @@ def parse_tx_tec_bulk_files(
                 )
 
     # 5. Populate in-kind totals, fast-notice sums (TEC cover_ss/cover_t omit cover totals),
-    #    and agency_itemized subtotals for honest filer_arithmetic classification.
+    #    superseded filer-arithmetic proof (when a later correction in the same chain keeps identical
+    #    itemized sums and fixes cover = itemized + unitemized), and audited upstream quarantines.
+    versions_by_lr: dict[str, list[ReportVersionDTO]] = defaultdict(list)
+    for rv in versions:
+        versions_by_lr[rv.logical_report_id].append(rv)
+
+    proven_superseded_raised: dict[str, int] = {}
+    proven_superseded_spent: dict[str, int] = {}
+    for lr_versions in versions_by_lr.values():
+        if len(lr_versions) < 2:
+            continue
+        tip = lr_versions[-1]
+        tip_r = itemized_raised_by_rid.get(tip.agency_filing_id, 0)
+        tip_s = itemized_spent_by_rid.get(tip.agency_filing_id, 0)
+        tip_r_clean = (tip_r + tip.unitemized_raised_cents) == tip.raised_cents
+        tip_s_clean = (tip_s + tip.unitemized_spent_cents) == tip.spent_cents
+        for prior in lr_versions[:-1]:
+            prid = prior.agency_filing_id
+            pr_r = itemized_raised_by_rid.get(prid, 0)
+            pr_s = itemized_spent_by_rid.get(prid, 0)
+            if tip_r_clean and pr_r == tip_r and (pr_r + prior.unitemized_raised_cents) != prior.raised_cents:
+                proven_superseded_raised[prid] = pr_r
+            if tip_s_clean and pr_s == tip_s and (pr_s + prior.unitemized_spent_cents) != prior.spent_cents:
+                proven_superseded_spent[prid] = pr_s
+
+    quarantined_filings: dict[str, str] = {}
     final_versions: list[ReportVersionDTO] = []
     for rv in versions:
         rid = rv.agency_filing_id
@@ -868,6 +999,23 @@ def parse_tx_tec_bulk_files(
                 updates["raised_cents"] = fast_notice_raised_by_rid[rid]
             if rv.spent_cents == 0 and fast_notice_spent_by_rid.get(rid, 0) > 0:
                 updates["spent_cents"] = fast_notice_spent_by_rid[rid]
+        if rid in proven_superseded_raised:
+            updates["agency_itemized_raised_cents"] = proven_superseded_raised[rid]
+        if rid in proven_superseded_spent:
+            updates["agency_itemized_spent_cents"] = proven_superseded_spent[rid]
+
+        if rid in TX_AUDITED_UPSTREAM_CONTRADICTIONS:
+            exp_rc, exp_sc, exp_ir, exp_is, q_reason = TX_AUDITED_UPSTREAM_CONTRADICTIONS[rid]
+            obs_ir = itemized_raised_by_rid.get(rid, 0)
+            obs_is = itemized_spent_by_rid.get(rid, 0)
+            if (
+                rv.raised_cents == exp_rc
+                and rv.spent_cents == exp_sc
+                and obs_ir == exp_ir
+                and obs_is == exp_is
+            ):
+                quarantined_filings[rid] = q_reason
+
         final_versions.append(rv.model_copy(update=updates) if updates else rv)
 
     latest_ts = max(
@@ -885,4 +1033,5 @@ def parse_tx_tec_bulk_files(
         logical_reports=logical_reports,
         versions=final_versions,
         lines=lines,
+        quarantined_filings=quarantined_filings,
     )

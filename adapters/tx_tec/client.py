@@ -55,34 +55,52 @@ def _parse_http_datetime(raw: str | None) -> datetime | None:
         return None
 
 
-def _shard_touches_cycle(zf: zipfile.ZipFile, member_name: str, cycle_year: int) -> bool:
-    """Inspect sample receivedDt values in a TEC shard CSV to check overlap with cycle_year."""
-    target_years = {str(cycle_year), str(cycle_year + 1)}
+def _shard_sample_years(zf: zipfile.ZipFile, member_name: str) -> set[int]:
+    """Inspect initial receivedDt years in a TEC shard CSV."""
     try:
         with zf.open(member_name, "r") as raw:
-            # Read first 64 KB to inspect header + initial rows
             head_bytes = raw.read(65536)
             text = head_bytes.decode("utf-8", errors="replace")
             rows = list(csv.reader(io.StringIO(text)))
             if len(rows) < 2:
-                return False
+                return set()
             header = [c.strip() for c in rows[0]]
             if "receivedDt" not in header:
-                return False
+                return set()
             dt_idx = header.index("receivedDt")
-            sample_years = {
-                row[dt_idx].strip()[:4]
-                for row in rows[1:50]
-                if len(row) > dt_idx and len(row[dt_idx].strip()) >= 4
-            }
-            if sample_years & target_years:
-                return True
-            # Also include the shard immediately prior to cycle_year (cross-year boundary shard)
-            if str(cycle_year - 1) in sample_years:
-                return True
-            return False
+            years: set[int] = set()
+            for row in rows[1:50]:
+                if len(row) > dt_idx:
+                    yr = row[dt_idx].strip()[:4]
+                    if yr.isdigit():
+                        years.add(int(yr))
+            return years
     except Exception:
-        return False
+        return set()
+
+
+def _select_shards_for_cycle(
+    zf: zipfile.ZipFile,
+    sorted_shards: list[tuple[int, str]],
+    cycle_year: int,
+) -> list[str]:
+    """
+    Select all shards whose initial rows touch >= cycle_year - 1 PLUS the 1 immediately
+    preceding boundary shard. TEC shards contribs/expend monotonically by item ID, so a shard
+    starting in cycle_year - 2 (e.g. expend_12.csv starting in 2024) can span all the way into
+    January of cycle_year.
+    """
+    if not sorted_shards:
+        return []
+    matched_indices: list[int] = []
+    for idx, (_, member_name) in enumerate(sorted_shards):
+        years = _shard_sample_years(zf, member_name)
+        if any(y >= cycle_year - 1 for y in years):
+            matched_indices.append(idx)
+    if not matched_indices:
+        return [n for _, n in sorted_shards[-2:]]
+    start_idx = max(0, matched_indices[0] - 1)
+    return [n for _, n in sorted_shards[start_idx:]]
 
 
 class TxTecHttpClient:
@@ -224,18 +242,8 @@ class TxTecHttpClient:
             contrib_shards.sort(key=lambda item: item[0])
             expend_shards.sort(key=lambda item: item[0])
 
-            selected_contribs = [
-                n for _, n in contrib_shards if _shard_touches_cycle(zf, n, cycle_year)
-            ]
-            # Fallback: if no shard matched (e.g., synthetic fixture with older dates), keep the latest 2
-            if not selected_contribs and contrib_shards:
-                selected_contribs = [n for _, n in contrib_shards[-2:]]
-
-            selected_expends = [
-                n for _, n in expend_shards if _shard_touches_cycle(zf, n, cycle_year)
-            ]
-            if not selected_expends and expend_shards:
-                selected_expends = [n for _, n in expend_shards[-2:]]
+            selected_contribs = _select_shards_for_cycle(zf, contrib_shards, cycle_year)
+            selected_expends = _select_shards_for_cycle(zf, expend_shards, cycle_year)
 
             for prefix, shard_list in (("contribs", selected_contribs), ("expend", selected_expends)):
                 for actual_name in shard_list:

@@ -264,9 +264,17 @@ export default async function WatchlistPage({
                   </td>
                 </tr>
               ) : (
-                missingRes.rows.map((m) => (
+                missingRes.rows.map((m) => {
+                  const j = getJurisdiction(m.source_system);
+                  return (
                   <tr key={m.expected_id}>
                     <td>
+                      <span
+                        className="badge badge-info"
+                        style={{ marginRight: "0.4rem" }}
+                      >
+                        {j.stateCode}
+                      </span>
                       <Link
                         href={`/committees/${encodeURIComponent(
                           m.committee_ns_id
@@ -297,7 +305,8 @@ export default async function WatchlistPage({
                     </td>
                     <td className="small">{m.source_note || "—"}</td>
                   </tr>
-                ))
+                  );
+                })
               )}
             </tbody>
           </table>
@@ -411,10 +420,17 @@ export default async function WatchlistPage({
               ) : (
                 ieRes.rows.map((ie) => {
                   const extUrl = safeExternalUrl(ie.official_url);
+                  const j = getJurisdiction(ie.source_system);
                   return (
                     <tr key={ie.line_id}>
                       <td>{formatDate(ie.tx_date)}</td>
                       <td>
+                        <span
+                          className="badge badge-info"
+                          style={{ marginRight: "0.4rem" }}
+                        >
+                          {j.stateCode}
+                        </span>
                         <Link
                           href={`/committees/${encodeURIComponent(
                             ie.committee_ns_id

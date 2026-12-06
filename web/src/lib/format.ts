@@ -97,6 +97,8 @@ export function formatReportFamily(family: string | null | undefined): string {
       return "Special Session Notice";
     case "unexpended":
       return "Unexpended Contributions Report";
+    case "caucus":
+      return "Legislative Caucus Report";
     case "pre_primary":
       return "Pre-Primary Report";
     case "pre_election":

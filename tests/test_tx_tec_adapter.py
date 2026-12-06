@@ -662,3 +662,151 @@ def test_tx_tec_end_to_end_reconciliation_lineage_ie_and_privacy(
                 assert "777 Private Media Blvd" not in row_blob
     finally:
         adapter.close()
+
+
+def test_tx_tec_reconciliation_edge_cases_and_detectors(
+    db_conn: psycopg.Connection,
+    tmp_path: Path,
+):
+    """
+    Verify real-world TEC reconciliation rules discovered on 2026 live data:
+    - F2/F4 with politicalExpendCd='N' excluded as nonpolitical; F2 with 'Y' included in totalExpendAmount
+    - Non-contribution schedFormTypeCd='F1' in contribs & 'A1' in expend excluded from cover totals
+    - Paper-filed KEYED reports classified as out_of_scope_schedule (paper_keyed_only)
+    - LEG Legislative Caucus reports classify raised as out_of_scope_schedule while strictly verifying spent (FL)
+    - Superseded filer arithmetic error fixed by a subsequent COR* filing classified as filer_arithmetic
+    - run_all_detectors hydrates active TX committees in a fresh adapter process
+    """
+    from odp.detectors import run_all_detectors
+
+    zip_path = tmp_path / "TEC_EDGE_CASES.zip"
+    filers_hdr = [
+        "recordType", "filerIdent", "filerTypeCd", "filerName",
+        "filerStreetCity", "filerStreetStateCd", "filerStreetPostalCode",
+        "filerFilerpersStatusCd", "committeeStatusCd", "filerEffStartDt",
+    ]
+    filers_rows = [
+        ["FILER", "00011111", "COH", "Edge Candidate", "Austin", "TX", "78701", "CURRENT", "", "20250101"],
+        ["FILER", "00022222", "LEG", "Texas Civic Caucus", "Austin", "TX", "78701", "CURRENT", "ACTIVE", "20240101"],
+        ["FILER", "00033333", "GPAC", "Paper Keyed PAC", "Dallas", "TX", "75201", "CURRENT", "ACTIVE", "20250101"],
+    ]
+    cover_hdr = [
+        "recordType", "formTypeCd", "reportInfoIdent", "receivedDt", "infoOnlyFlag",
+        "filerIdent", "filerTypeCd", "filerName", "reportTypeCd1", "sourceCategoryCd",
+        "filedDt", "periodStartDt", "periodEndDt",
+        "unitemizedContribAmount", "totalContribAmount",
+        "unitemizedExpendAmount", "totalExpendAmount",
+        "loanBalanceAmount", "contribsMaintainedAmount",
+    ]
+    cover_rows = [
+        # 1. Original with filer arithmetic error ($999.00 cover spent vs $500.00 actual F1+F2(Y)),
+        #    plus F4(N) $57.50, F2(N) $25.00, rogue F1 in contribs $75.00, rogue A1 in expend $10.00
+        [
+            "CVR1", "COH", "101090001", "20261026", "Y", "00011111", "COH", "Edge Candidate",
+            "E08DAYBEF", "ELECTRONIC", "20261026", "20260925", "20261024",
+            "0.00", "1000.00", "0.00", "999.00", "0.00", "500.00",
+        ],
+        # 2. Correction fixing cover spent to $500.00 (F1 $300 + F2(pol=Y) $200)
+        [
+            "CVR1", "CORCOH", "101090002", "20261027", "N", "00011111", "COH", "Edge Candidate",
+            "E08DAYBEF", "ELECTRONIC", "20261027", "20260925", "20261024",
+            "0.00", "1000.00", "0.00", "500.00", "0.00", "500.00",
+        ],
+        # 3. Legislative Caucus (LEG): cover raised $5000 (only $1000 AL non-caucus), spent $400 exact FL
+        [
+            "CVR1", "LEG", "101090010", "20260715", "N", "00022222", "LEG", "Texas Civic Caucus",
+            "SEMIJUL", "ELECTRONIC", "20260715", "20260101", "20260630",
+            "0.00", "5000.00", "0.00", "400.00", "0.00", "4600.00",
+        ],
+        # 4. Paper-filed KEYED report (no itemized schedules exported)
+        [
+            "CVR1", "GPAC", "101090020", "20260715", "N", "00033333", "GPAC", "Paper Keyed PAC",
+            "SEMIJUL", "KEYED", "20260715", "20260101", "20260630",
+            "0.00", "3500.00", "0.00", "1200.00", "0.00", "2300.00",
+        ],
+    ]
+    contribs_hdr = [
+        "recordType", "formTypeCd", "schedFormTypeCd", "reportInfoIdent", "receivedDt",
+        "infoOnlyFlag", "filerIdent", "contributionInfoId", "contributionDt",
+        "contributionAmount", "contributorPersentTypeCd", "contributorNameOrganization",
+    ]
+    contribs_rows = [
+        ["RCPT", "COH", "A1", "101090001", "20261026", "Y", "00011111", "1", "20261001", "1000.00", "ENTITY", "Alpha Donor"],
+        ["RCPT", "COH", "F1", "101090001", "20261026", "Y", "00011111", "2", "20261002", "75.00", "ENTITY", "Rogue Vendor Row"],
+        ["RCPT", "CORCOH", "A1", "101090002", "20261027", "N", "00011111", "3", "20261001", "1000.00", "ENTITY", "Alpha Donor"],
+        ["RCPT", "CORCOH", "F1", "101090002", "20261027", "N", "00011111", "4", "20261002", "75.00", "ENTITY", "Rogue Vendor Row"],
+        ["RCPT", "LEG", "AL", "101090010", "20260715", "N", "00022222", "5", "20260501", "1000.00", "ENTITY", "Non-Caucus Supporter"],
+    ]
+    expend_hdr = [
+        "recordType", "formTypeCd", "schedFormTypeCd", "reportInfoIdent", "receivedDt",
+        "infoOnlyFlag", "filerIdent", "expendInfoId", "expendDt", "expendAmount",
+        "politicalExpendCd", "payeePersentTypeCd", "payeeNameOrganization",
+    ]
+    expend_rows = [
+        # Original 101090001
+        ["EXPN", "COH", "F1", "101090001", "20261026", "Y", "00011111", "11", "20261005", "300.00", "Y", "ENTITY", "Print Co"],
+        ["EXPN", "COH", "F2", "101090001", "20261026", "Y", "00011111", "12", "20261006", "200.00", "Y", "ENTITY", "Media Co"],
+        ["EXPN", "COH", "F2", "101090001", "20261026", "Y", "00011111", "13", "20261006", "25.00", "N", "ENTITY", "NonPol Oblig"],
+        ["EXPN", "COH", "F4", "101090001", "20261026", "Y", "00011111", "14", "20261007", "57.50", "N", "ENTITY", "Mail Hub"],
+        ["EXPN", "COH", "A1", "101090001", "20261026", "Y", "00011111", "15", "20261008", "10.00", "", "ENTITY", "Rogue A1"],
+        # Correction 101090002
+        ["EXPN", "CORCOH", "F1", "101090002", "20261027", "N", "00011111", "21", "20261005", "300.00", "Y", "ENTITY", "Print Co"],
+        ["EXPN", "CORCOH", "F2", "101090002", "20261027", "N", "00011111", "22", "20261006", "200.00", "Y", "ENTITY", "Media Co"],
+        ["EXPN", "CORCOH", "F2", "101090002", "20261027", "N", "00011111", "23", "20261006", "25.00", "N", "ENTITY", "NonPol Oblig"],
+        ["EXPN", "CORCOH", "F4", "101090002", "20261027", "N", "00011111", "24", "20261007", "57.50", "N", "ENTITY", "Mail Hub"],
+        # Caucus 101090010
+        ["EXPN", "LEG", "FL", "101090010", "20260715", "N", "00022222", "31", "20260601", "400.00", "", "ENTITY", "Caucus Venue"],
+    ]
+
+    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("filers.csv", _csv_bytes(filers_hdr, filers_rows))
+        zf.writestr("cover.csv", _csv_bytes(cover_hdr, cover_rows))
+        zf.writestr("contribs_113.csv", _csv_bytes(contribs_hdr, contribs_rows))
+        zf.writestr("expend_13.csv", _csv_bytes(expend_hdr, expend_rows))
+
+    adapter = TxTecAdapter(local_zip_override=zip_path, data_dir=tmp_path / "data")
+    try:
+        ingest_verified_from_adapter(
+            db_conn,
+            adapter,
+            cycle_year=2026,
+            data_dir=tmp_path / "data",
+            backfill_amendments=0,
+        )
+        db_conn.commit()
+
+        audit = verify_reconciliation_invariants(db_conn, source_system="tx_tec")
+        assert audit.our_bug_count == 0, audit.model_dump_json()
+
+        with db_conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                """
+                SELECT agency_filing_id, reconciliation_status, reconciliation_gap_class
+                FROM report_versions
+                WHERE source_system = 'tx_tec' AND NOT is_rolled_back
+                ORDER BY agency_filing_id;
+                """
+            )
+            by_id = {r["agency_filing_id"]: (r["reconciliation_status"], r["reconciliation_gap_class"]) for r in cur.fetchall()}
+
+        assert by_id["101090001"] == ("classified_gap", "filer_arithmetic")
+        assert by_id["101090002"] == ("matched", "none")
+        assert by_id["101090010"] == ("classified_gap", "out_of_scope_schedule")
+        assert by_id["101090020"] == ("classified_gap", "out_of_scope_schedule")
+    finally:
+        adapter.close()
+
+    # Fresh adapter instance (simulating separate CLI run-detectors invocation)
+    fresh_adapter = TxTecAdapter()
+    try:
+        det = run_all_detectors(
+            db_conn,
+            source_system="tx_tec",
+            adapter=fresh_adapter,
+            cycle_year=2026,
+            queue_alerts=False,
+        )
+        db_conn.commit()
+        assert det.expected_filings_updated >= 3
+    finally:
+        fresh_adapter.close()

@@ -336,44 +336,72 @@ def _insert_reported_lines(
     version_id: str,
     source_evidence_id: str,
     lines: list[ReportedLineDTO],
+    use_copy: bool = False,
 ) -> int:
     if not lines:
         return 0
-    rows = [
-        (
-            version_id,
-            source_evidence_id,
-            line.source_system,
-            line.agency_item_id,
-            line.schedule,
-            line.tx_code,
-            line.tx_code_desc,
-            line.tx_date,
-            line.amount_cents,
-            line.direction,
-            line.is_subitem,
-            line.is_excluded_from_cover,
-            line.participant_role,
-            line.entity_kind,
-            line.participant_name,
-            line.participant_first_name,
-            line.participant_last_name,
-            line.participant_ns_committee_id,
-            line.targeted_candidate_ns_id,
-            line.targeted_candidate_name,
-            line.is_supported,
-            line.reported_employer,
-            line.reported_occupation,
-            line.city,
-            line.state,
-            line.zip_code,
-            line.raw_street_address,
-            line.purpose_description,
-            line.tender_type,
-            ensure_line_fingerprint(line),
+    dedup_rows: list[tuple[Any, ...]] = []
+    seen_keys: set[tuple[str, str]] = set()
+    for line in lines:
+        key = (line.agency_item_id, line.schedule)
+        if key in seen_keys:
+            continue
+        seen_keys.add(key)
+        dedup_rows.append(
+            (
+                version_id,
+                source_evidence_id,
+                line.source_system,
+                line.agency_item_id,
+                line.schedule,
+                line.tx_code,
+                line.tx_code_desc,
+                line.tx_date,
+                line.amount_cents,
+                line.direction,
+                line.is_subitem,
+                line.is_excluded_from_cover,
+                line.participant_role,
+                line.entity_kind,
+                line.participant_name,
+                line.participant_first_name,
+                line.participant_last_name,
+                line.participant_ns_committee_id,
+                line.targeted_candidate_ns_id,
+                line.targeted_candidate_name,
+                line.is_supported,
+                line.reported_employer,
+                line.reported_occupation,
+                line.city,
+                line.state,
+                line.zip_code,
+                line.raw_street_address,
+                line.purpose_description,
+                line.tender_type,
+                ensure_line_fingerprint(line),
+            )
         )
-        for line in lines
-    ]
+    if use_copy and len(dedup_rows) >= 25:
+        with conn.cursor() as cur:
+            with cur.copy(
+                """
+                COPY reported_lines (
+                  version_id, source_evidence_id, source_system, agency_item_id,
+                  schedule, tx_code, tx_code_desc, tx_date, amount_cents, direction,
+                  is_subitem, is_excluded_from_cover, participant_role, entity_kind,
+                  participant_name, participant_first_name, participant_last_name,
+                  participant_ns_committee_id, targeted_candidate_ns_id,
+                  targeted_candidate_name, is_supported,
+                  reported_employer, reported_occupation,
+                  city, state, zip_code, raw_street_address,
+                  purpose_description, tender_type, row_fingerprint
+                ) FROM STDIN
+                """
+            ) as cp:
+                for row in dedup_rows:
+                    cp.write_row(row)
+        return len(dedup_rows)
+
     with conn.cursor() as cur:
         cur.executemany(
             """
@@ -427,9 +455,9 @@ def _insert_reported_lines(
               tender_type = EXCLUDED.tender_type,
               row_fingerprint = EXCLUDED.row_fingerprint;
             """,
-            rows,
+            dedup_rows,
         )
-    return len(rows)
+    return len(dedup_rows)
 
 
 def _ingest_single_version(
@@ -632,6 +660,7 @@ def _ingest_single_version(
                 version_id=existing_version_id,
                 source_evidence_id=evidence_id,
                 lines=allowed_lines,
+                use_copy=not whole_itemized_quarantined,
             )
             if is_filing_q:
                 quarantine_filing(
@@ -749,6 +778,7 @@ def _ingest_single_version(
         version_id=version_resolved.version_id,
         source_evidence_id=evidence_id,
         lines=allowed_lines,
+        use_copy=True,
     )
 
     if is_filing_q:

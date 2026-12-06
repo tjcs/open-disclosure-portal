@@ -34,7 +34,7 @@ on:
       tx_limit_reports:
         description: "Optional report cap for TX TEC verified run (blank = full cycle)"
         required: false
-        default: "2500"
+        default: "2000"
         type: string
 
 concurrency:
@@ -74,7 +74,7 @@ jobs:
             echo "run_fast=true" >> "$GITHUB_OUTPUT"
             echo "source=all" >> "$GITHUB_OUTPUT"
             echo "year=2026" >> "$GITHUB_OUTPUT"
-            echo "tx_limit=2500" >> "$GITHUB_OUTPUT"
+            echo "tx_limit=2000" >> "$GITHUB_OUTPUT"
           else
             echo "run_verified=false" >> "$GITHUB_OUTPUT"
             echo "run_fast=true" >> "$GITHUB_OUTPUT"
@@ -88,13 +88,17 @@ jobs:
 
       - name: Verified Tier — Massachusetts OCPF
         if: steps.mode.outputs.run_verified == 'true' && (steps.mode.outputs.source == 'all' || steps.mode.outputs.source == 'ma_ocpf')
+        shell: bash
         run: |
+          set -euo pipefail
           .venv/bin/python -m odp.cli ingest --source ma_ocpf --year "${{ steps.mode.outputs.year }}" --backfill-amendments 25 | tee /tmp/cadence-ma-verified.json
           .venv/bin/python -m odp.cli run-detectors --source ma_ocpf --year "${{ steps.mode.outputs.year }}" | tee /tmp/cadence-ma-detectors.json
 
       - name: Verified Tier — Texas TEC
         if: steps.mode.outputs.run_verified == 'true' && (steps.mode.outputs.source == 'all' || steps.mode.outputs.source == 'tx_tec')
+        shell: bash
         run: |
+          set -euo pipefail
           EXTRA_ARGS=""
           if [ -n "${{ steps.mode.outputs.tx_limit }}" ]; then
             EXTRA_ARGS="--limit-reports ${{ steps.mode.outputs.tx_limit }}"
@@ -104,11 +108,15 @@ jobs:
 
       - name: Fast Tier — Massachusetts OCPF recent poll
         if: steps.mode.outputs.run_fast == 'true' && (steps.mode.outputs.source == 'all' || steps.mode.outputs.source == 'ma_ocpf')
+        shell: bash
         run: |
+          set -euo pipefail
           .venv/bin/python -m odp.cli poll-fast --source ma_ocpf --limit 100 | tee /tmp/cadence-ma-fast.json
 
       - name: Verify reconciliation invariant (our_bug = 0)
+        shell: bash
         run: |
+          set -euo pipefail
           .venv/bin/python -m odp.cli verify-reconciliation | tee /tmp/reconciliation-audit.json
 
       - name: Upload cadence & audit artifact
