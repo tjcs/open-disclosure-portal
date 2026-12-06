@@ -1,0 +1,64 @@
+export interface JurisdictionMeta {
+  sourceSystem: string;
+  stateCode: string;
+  stateName: string;
+  agencyShort: string;
+  agencyFull: string;
+  filerIdPrefix: string;
+  officialHomeUrl: string;
+  profileLinkLabel: string;
+  filingLinkLabel: string;
+}
+
+export const JURISDICTIONS: Record<string, JurisdictionMeta> = {
+  ma_ocpf: {
+    sourceSystem: "ma_ocpf",
+    stateCode: "MA",
+    stateName: "Massachusetts",
+    agencyShort: "OCPF",
+    agencyFull: "Massachusetts Office of Campaign and Political Finance",
+    filerIdPrefix: "CPF #",
+    officialHomeUrl: "https://www.ocpf.us",
+    profileLinkLabel: "OCPF Profile",
+    filingLinkLabel: "Official OCPF Filing",
+  },
+  tx_tec: {
+    sourceSystem: "tx_tec",
+    stateCode: "TX",
+    stateName: "Texas",
+    agencyShort: "TEC",
+    agencyFull: "Texas Ethics Commission",
+    filerIdPrefix: "TEC Filer #",
+    officialHomeUrl: "https://www.ethics.texas.gov/data-reports/campaign-finance/search/",
+    profileLinkLabel: "TEC Search",
+    filingLinkLabel: "Official TEC Portal",
+  },
+};
+
+export const SUPPORTED_SOURCES = ["ma_ocpf", "tx_tec"] as const;
+
+export function normalizeSourceParam(raw?: string | null): string {
+  const cleaned = (raw ?? "").trim().toLowerCase();
+  if (cleaned === "ma_ocpf" || cleaned === "ma") return "ma_ocpf";
+  if (cleaned === "tx_tec" || cleaned === "tx") return "tx_tec";
+  return "";
+}
+
+export function getJurisdiction(sourceSystem?: string | null): JurisdictionMeta {
+  const key = (sourceSystem ?? "").trim().toLowerCase();
+  if (key in JURISDICTIONS) {
+    return JURISDICTIONS[key];
+  }
+  const upper = key ? key.toUpperCase() : "STATE";
+  return {
+    sourceSystem: key || "unknown",
+    stateCode: upper.slice(0, 2),
+    stateName: upper,
+    agencyShort: upper,
+    agencyFull: upper,
+    filerIdPrefix: "Filer #",
+    officialHomeUrl: "",
+    profileLinkLabel: "Agency Record",
+    filingLinkLabel: "Official Filing",
+  };
+}

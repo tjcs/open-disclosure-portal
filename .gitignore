@@ -1,0 +1,35 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+dist/
+build/
+
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+.vercel/
+web/.vercel/
+
+# Local Postgres & Downloaded Data
+.pgdata/
+data/
+*.zip
+*.tsv
+*.txt
+!tests/fixtures/*.txt
+!db/migrations/*.sql
+
+# Node / Next.js
+web/node_modules/
+web/.next/
+web/out/
+web/playwright-report/
+web/test-results/
+
+# OS / Editor
+.DS_Store
+*.swp

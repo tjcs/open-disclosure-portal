@@ -1,0 +1,97 @@
+[
+  {
+    "localFilerRecordId": 34,
+    "cpfId": 18381,
+    "candidateName": "John Williams (Candidate)",
+    "candidateStreetAddress": "206 Spring Street #3",
+    "candidateCity": "Brockton",
+    "candidateState": "MA",
+    "candidateZipCode": "02301",
+    "referralDate": "1/22/2026",
+    "treasurerName": "Maelle Williams (Williams Treasurer)",
+    "expectedReports": [
+      {
+        "reportTypeDescription": "Year-End Report",
+        "localFilerId": 34,
+        "reportYear": 2024
+      }
+    ]
+  },
+  {
+    "localFilerRecordId": 37,
+    "cpfId": 18794,
+    "candidateName": "Manuel Soares (candidate)",
+    "candidateStreetAddress": "316 Gifford Rd",
+    "candidateCity": "Westport",
+    "candidateState": "MA",
+    "candidateZipCode": "02790",
+    "referralDate": "1/22/2026",
+    "treasurerName": null,
+    "expectedReports": [
+      {
+        "reportTypeDescription": "Year-End Report",
+        "localFilerId": 37,
+        "reportYear": 2024
+      }
+    ]
+  },
+  {
+    "localFilerRecordId": 10,
+    "cpfId": 15307,
+    "candidateName": "Marydith Tuitt (Candidate)",
+    "candidateStreetAddress": "127 Fairmount Street",
+    "candidateCity": "Boston",
+    "candidateState": "MA",
+    "candidateZipCode": "02124",
+    "referralDate": "11/21/2024",
+    "treasurerName": null,
+    "expectedReports": [
+      {
+        "reportTypeDescription": "Year-End Report",
+        "localFilerId": 10,
+        "reportYear": 2023
+      }
+    ]
+  },
+  {
+    "localFilerRecordId": 8,
+    "cpfId": 18381,
+    "candidateName": "John Williams (Candidate)",
+    "candidateStreetAddress": "206 Spring Street #3",
+    "candidateCity": "Brockton",
+    "candidateState": "MA",
+    "candidateZipCode": "02301",
+    "referralDate": "11/21/2024",
+    "treasurerName": null,
+    "expectedReports": [
+      {
+        "reportTypeDescription": "Year-End Report",
+        "localFilerId": 8,
+        "reportYear": 2023
+      }
+    ]
+  },
+  {
+    "localFilerRecordId": 25,
+    "cpfId": 17774,
+    "candidateName": "William Morgan",
+    "candidateStreetAddress": "173 Delhi Street",
+    "candidateCity": "Mattapan",
+    "candidateState": "MA",
+    "candidateZipCode": "02126",
+    "referralDate": "12/5/2023",
+    "treasurerName": null,
+    "expectedReports": [
+      {
+        "reportTypeDescription": "Year-End Report",
+        "localFilerId": 25,
+        "reportYear": 2021
+      },
+      {
+        "reportTypeDescription": "Year-End Report",
+        "localFilerId": 25,
+        "reportYear": 2022
+      }
+    ]
+  }
+]

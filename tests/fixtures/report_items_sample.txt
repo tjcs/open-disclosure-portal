@@ -1,0 +1,76 @@
+﻿Item_ID	Report_ID	Record_Type_ID	Date	Amount	Name	First_Name	Street_Address	City	State	Zip	Description	Related_CPF_ID	Occupation	Employer	Principal_Officer	Tender_Type_ID	Clarified_Name	Clarified_Purpose	Is_Supported	Is_Previous_Year_Receipt	
+17934077	1008305	951	12/29/2025	5000.0000	"Baerlein & Partners, Inc"	""	"310 Stuart Street"	"Boston"	"MA"	"02116"	"Consulting Services"		""	""	""		""	""			
+17939717	1008445	201	1/6/2026	40.0000	"Comenetz"	"Marian"	"46 Burnham Street"	"Belmont"	"MA"	"02478"	""		"Not Employed"	"Not Employed"	""	3	""	""		True	
+17939718	1008445	201	1/6/2026	100.0000	"Cohen"	"Robert"	"31 Audrey Road"	"Belmont"	"MA"	"02478"	""		"Not Employed"	"Not Employed"	""	3	""	""		True	
+17939719	1008445	201	1/6/2026	100.0000	"Lesser"	"Mishy"	"42 Oliver Street"	"Watertown"	"MA"	"02472"	""		"Educator"	"Upstander Project"	""	3	""	""		True	
+17939720	1008445	201	1/6/2026	108.0000	"Roberts"	"Paul"	"54 Cross Street"	"Belmont"	"MA"	"02478"	""		"Writer and Editor"	"The Security Ledger"	""	3	""	""		True	
+17939721	1008445	201	1/6/2026	250.0000	"Gere"	"Susan"	"63 Woodbine Rd"	"Belmont"	"MA"	""	""		"Not Employed"	"Not Employed"	""	3	""	""		True	
+17939722	1008445	201	1/6/2026	200.0000	"silbert"	"andrea"	"61 north road"	"west harwich"	"MA"	"02671"	""		"non-profit executive"	"eos foundation"	""	3	""	""		True	
+17939723	1008445	201	1/6/2026	500.0000	"Gramolini"	"Stephen"	"PO Box 544"	"Belmont"	"MA"	"02478"	""		"Sales"	"Sanofi"	""	3	""	""		True	
+17939724	1008445	201	1/6/2026	100.0000	"Brilliant"	"Kelly"	"15 Colbourne Cres Unit 1"	"Brookline"	"MA"	"02445"	""		"Executive Director"	"The Fenway Alliance"	""	3	""	""		True	
+17939725	1008445	201	1/6/2026	250.0000	"Royce"	"Jacqueline"	"780 Boylston St. Apt 26I"	"Boston"	"MA"	"02199"	""		"Not Employed"	"Not Employed"	""	3	""	""		True	
+17939726	1008445	201	1/6/2026	500.0000	"Miller"	"Roberta"	"116 Garfield Street"	"Watertown"	"MA"	"02472"	""		"Not Employed"	"Not Employed"	""	3	""	""		True	
+17939727	1008445	201	1/6/2026	50.0000	"Eichen"	"Elliot"	"41 Mary Street"	"Arlington"	"MA"	""	""		"Research Professor"	"University of Colorado Boulder"	""	3	""	""		True	
+17939728	1008445	201	1/6/2026	100.0000	"Rutyna"	"Eve"	"44 Albert Ave"	"Belmont"	"MA"	"02478"	""		"Not Employed"	"Not Employed"	""	3	""	""		True	
+17939729	1008445	201	1/6/2026	250.0000	"Hafner"	"Donald"	"232 Rutledge Rd"	"Belmont"	"MA"	""	""		"Not Employed"	"Not Employed"	""	3	""	""		True	
+17939730	1008445	201	1/6/2026	50.0000	"Kearney"	"Brendan"	"363 Central St"	"Framingham"	"MA"	"01701"	""		"Co-executive director"	"WalkMassachusetts"	""	3	""	""		True	
+17939731	1008445	201	1/6/2026	200.0000	"Blitzman"	"Jay"	"14 Center St. # 4"	"Watertown"	"MA"	"02472"	""		"Lawyer"	"Self Employed"	""	3	""	""		True	
+17939732	1008445	201	1/6/2026	50.0000	"Steadman"	"Stephen"	"91 Common St"	"WATERTOWN"	"MA"	"02472"	""		"Physicist"	"Retired"	""	3	""	""		True	
+17939733	1008445	201	1/6/2026	25.0000	"Berman"	"Howard"	"56 Winslow Rd"	"Belmont"	"MA"	"02478"	""		"Engineer"	"Analogic Corporation"	""	3	""	""		True	
+17939734	1008445	201	1/6/2026	500.0000	"Fischer"	"Andrew"	"21 Bartlett Crescent"	"Brookline"	"MA"	"02446"	""		"Not Employed"	"Not Employed"	""	3	""	""		True	
+17939735	1008445	201	1/6/2026	100.0000	"Stoneman"	"Dorothy"	"366 Marsh Street"	"Belmont"	"MA"	"02478"	""		"Not Employed"	"Not Employed"	""	3	""	""		True	
+17939736	1008445	201	1/6/2026	250.0000	"Pizzi"	"Frederick"	"92 Payson Rd."	"Belmont"	"MA"	"02478"	""		"Real Estate Broker"	"Self - Lawndale Realty Inc."	""	3	""	""		True	
+17939737	1008445	201	1/6/2026	100.0000	"Joy"	"Paul"	"9 Harvard Rd"	"Belmont"	"MA"	"02478"	""		"Consultant"	"Ducker Carlisle"	""	3	""	""		True	
+17939738	1008445	201	1/6/2026	100.0000	"O'Connor"	"John"	"12 Milford St"	"Boston"	"MA"	"02118"	""		"Realtor"	"O'Connor & Highland LLC"	""	3	""	""		True	
+17939739	1008445	201	1/6/2026	50.0000	"Searle"	"Kathleen"	"107 Beech St Unit 1"	"Belmont"	"MA"	"02478"	""		"Comms & Mktg Administrator 1"	"MIT"	""	3	""	""		True	
+17939740	1008445	201	1/6/2026	250.0000	"Sadowsky"	"Marc M"	"36 Columbia Ave"	"Nashua"	"NH"	"03064-1601"	""		"Physician"	"Lowell General Hospital"	""	3	""	""		True	
+17939741	1008445	201	1/6/2026	100.0000	"Barsamian"	"Anthony"	"110 Crdar Street"	"Wellesley"	"MA"	"02481"	""		"Lawyer"	"HUTCHINGS Barsamian LLP"	""	3	""	""		True	
+17939742	1008445	201	1/6/2026	50.0000	"Kirsch"	"Amy"	"8 Jason Rd"	"Belmont"	"MA"	"02478"	""		"Real estate agent"	"Leading Edge"	""	3	""	""		True	
+17939743	1008445	201	1/6/2026	100.0000	"bailey"	"gary"	"10 COLUMBUS SQ APT 1"	"Boston"	"MA"	"02116"	""		"Professor"	"Simmons University"	""	3	""	""		True	
+17939744	1008445	319	1/6/2026	176.7400	"Actblue"	""	""	""	""	""	"Processing Fee"		""	""	""		""	""			
+17939745	1008445	305	1/6/2026	500.0000	"Lougee"	"Anne"	"34 Warwick Road"	"Belmont"	"MA"	"02478"	""		""	""	""		""	""			
+17939746	1008445	201	1/6/2026	100.0000	"Leeder"	"Bryna"	"475 Old West Street"	"Randolph"	"MA"	"02368"	""		""	""	""	1	""	""	False	True	
+17939747	1008445	201	1/6/2026	100.0000	"Pokorny"	"Margaret"	"384 Marlborough St."	"Boston"	"MA"	"02115"	""		""	""	""	1	""	""	False	True	
+17939748	1008445	201	1/6/2026	200.0000	"KOOCHER"	"GLENN"	"11 HARRINGTON RD"	"CAMBRIDGE"	"MA"	"02140"	""		"Lobbyist"	"Massachusetts Assoc. of School Committees"	""	1	""	""	False	True	
+17939749	1008445	212	1/6/2026	19.7500	"Refunded Merchant Provider Fees"	""	""	""	""	""	"Refunded Merchant Provider Fees"		""	""	""		""	""	False		
+17986013	1011561	310	1/12/2026	745.7900	"Norton"	"Joseph C."	"663 Water Street"	"Framingham"	"MA"	"01701"	""		""	""	""		""	""			
+17986014	1011561	310	1/16/2026	2808.5200	"Norton"	"Joseph C."	"663 Water Street"	"Framingham"	"MA"	"01701"	""		""	""	""		""	""			
+17986015	1011561	519	12/31/2025	3554.3100	"Norton"	"Joseph C."	"663 Water Street"	"Framingham"	"MA"	"01701"	""		""	""	""		""	""	False		
+17986226	1011632	201	1/19/2026	5000.0000	"CRONIN"	"LAUREN"	"31 GARRISON RD"	"WELLESLEY"	"MA"	"02482"	""		"PRINCIPAL"	"LBC STRATEGIES"	""		""	""	False	False	
+17986227	1011632	201	1/20/2026	5000.0000	"CRONIN"	"THOMAS"	"31 GARRISON RD"	"WELLESLEY"	"MA"	"02482"	""		"FINANCIAL ADVISOR"	"MERRILL LYNCH"	""		""	""	False	False	
+17986228	1011632	315	1/22/2026	8127.7300	"THE STRATEGY GROUP FOR MEDIA INC"	""	"7669 STAGERS LOOP"	"DELAWARE"	"OH"	"43015"	"DIRECT MAIL: PRINTING AND POSTAGE; RELEASED 1/22/2026, IN SUPPORT OF SHORTSLEEVE"	19172	""	""	""		""	""	True		
+17986229	1011632	315	1/26/2026	768.1000	"THE STRATEGY GROUP COMPANY"	""	"7669 STAGERS LOOP"	"DELAWARE"	"OH"	"43015"	"TEXT MESSAGES; RELEASED 1/27/2026, IN SUPPORT OF SHORTSLEEVE"	19172	""	""	""		""	""	True		
+18081723	1018076	319	3/27/2026	0.3500	"Actblue"	""	""	""	""	""	"Processing Fee"		""	""	""		""	""			
+18081724	1018076	201	3/27/2026	10.0000	"Dsilva"	"Gabriel"	"36 Ocean Avenue"	"Swampscott"	"MA"	"01907"	""		""	""	""	3	""	""	False	False	
+18081725	1018076	319	3/27/2026	0.1750	"Actblue"	""	""	""	""	""	"Processing Fee"		""	""	""		""	""			
+18081726	1018076	201	3/27/2026	5.0000	"Ajay"	"Amrendra"	"84 Park Ave Ext"	"Arlington"	"MA"	"02474"	""		""	""	""	3	""	""	False	False	
+18231344	1027211	801	5/5/2026	95.8000	""	""	""	""	""	""	"NationBuilder"		""	""	""		""	""	False		
+18231345	1027211	801	5/7/2026	440.0000	""	""	""	""	""	""	"Check Deposit"		""	""	""		""	""	False		
+18231346	1027211	801	5/19/2026	167.2700	""	""	""	""	""	""	"NationBuilder"		""	""	""		""	""	False		
+18231347	1027211	801	5/20/2026	23.7200	""	""	""	""	""	""	"NationBuilder"		""	""	""		""	""	False		
+18231348	1027211	801	5/21/2026	430.9400	""	""	""	""	""	""	"NationBuilder"		""	""	""		""	""	False		
+18231349	1027211	801	5/28/2026	95.8000	""	""	""	""	""	""	"NationBuilder"		""	""	""		""	""	False		
+18231350	1027211	311	5/1/2026	29.7500	"GOOGLE *Workspace"	""	""	""	""	""	""		""	""	""		"Google 1600 Amphitheatre Parkway, Mountain View, CA 94043"	"Software"	False		
+18231351	1027211	311	5/4/2026	1859.3800	"Bank Treasurer Check"	""	""	""	""	""	""		""	""	""		"Becks Printing 16 Protection Ave, North Adams, MA 0124716 Protection Ave, North Adams, MA 01247"	"Printing - Fitch CampaignLawn signs and stakes"	False		
+18231352	1027211	311	5/6/2026	260.0000	"Nationalbuil"	""	""	""	""	""	""		""	""	""		"NationBuilder 6515 W Sunset Blvd, Ste 440 Los Angeles, California 90028'"	"Software"	False		
+18231353	1027211	311	5/21/2026	90.0000	"Adams Specialty & Print"	""	""	""	""	""	""		""	""	""		"Adams Specialty & Print 14 Pine Street Adams, MA 01220"	"Printing - campaign postcards"	False		
+18231354	1027211	311	5/21/2026	5.6300	"Adams Specialty & Print"	""	""	""	""	""	""		""	""	""		"Adams Specialty & Print 14 Pine Street Adams, MA 01220"	"Printing"	False		
+18231355	1027211	311	5/21/2026	1706.1200	"Bank Treasurer Check"	""	""	""	""	""	""		""	""	""		"USPS 67 SUMMER ST, NORTH ADAMS, MA"	"Postage - campaign mailer"	False		
+18231356	1027211	311	5/26/2026	213.5000	"USPS PO 2451850247"	""	""	""	""	""	""		""	""	""		"USPS  67 SUMMER ST, NORTH ADAMS,  MA"	"Postage - mailer"	False		
+18231357	1027211	202	5/26/2026	250.0000	"ACTBLUE* MAURA HEALEY"	""	"PO Box 15"	"Boston"	"MA"	"02137"	"Campaign donation - Overlimit refund requested on 8/13/2026, Deposited 9/28/2026"		""	""	""		"ActBlue 366 Summer Street Somerville , MA 02144"	"Donation"	False		
+18231358	1027211	311	5/27/2026	535.0000	"IN*DOOR PRIZE LLC"	""	""	""	""	""	""		""	""	""		"Door Prize 40 Main St, North Adams, MA 01247"	"Campaign Fundraiser - Food"	False		
+18231359	1027211	311	5/27/2026	18.8600	"Bank  Money Order Check"	""	""	""	""	""	""		""	""	""		"Staples 95 Bennington Square, Bennington, VT"	"Office Supplies - labels - laser printer label sheets for mailer addresses"	False		
+18231360	1027211	311	5/28/2026	40.0000	"Adams Theater"	""	""	""	""	""	""		""	""	""		"Adams Theater 27 Park St, Adams, MA 01220"	"Community Event Admission"	False		
+18231361	1027211	311	5/28/2026	147.1900	"CANVA-104895-96241798"	""	""	""	""	""	""		""	""	""		"Canva US, Inc.3212 E. Cesar Chavez StreetBuilding 1, Suite 1300Austin, TX 78702"	"Printing - brochures"	False		
+18231362	1027211	311	5/1/2026	85.0000	"ACTBLUE*MASSDEMS.FED"	""	""	""	""	""	""		""	""	""		"ActBlue 366 Summer Street Somerville , MA 02144"	"Donation - Massachusetts Democratic Party"	False		
+18701814	1056204	201	8/18/2026	100.0000	"DeNicola"	"Joseph"	"402 Main Sreet"	"Hanover"	"MA"	"02339"	""		"Director/Investment Manager"	"Moors & Cabot"	""		""	""	False	False	
+18701815	1056204	201	9/25/2026	50.0000	"Foster"	"Nancy"	"123 Broadway"	"Hanover"	"MA"	"02339"	""		"Office "	"Town of Hanover"	""	1	""	""	False	False	
+18701816	1056204	301	8/26/2026	21.4300	"Market Basket"	""	"1775 Washington Street"	"Hanover"	"MA"	"02339"	"Pastries For Veterans Breakfast"		""	""	""		""	""			
+18701817	1056204	303	9/16/2026	250.0000	"O'Brien Committee"	""	"P.O. Box 384"	"Brockton"	"MA"	"02303"	"Donation"		""	""	""		""	""			
+18701818	1056204	303	9/16/2026	250.0000	"DeCoste Committee"	""	"44 John Adams Drive"	"Norwell"	"MA"	"02061"	"Donation"		""	""	""		""	""			
+18701819	1056204	303	9/16/2026	200.0000	"Minogue Committee"	""	"P.O. Box 2183"	"Danvers"	"MA"	"01923"	"Donation"		""	""	""		""	""			
+18701820	1056204	303	9/16/2026	200.0000	"Dionne Committee"	""	"55 Wellesley Rd."	"Belmont"	"MA"	"02478"	"Donation"		""	""	""		""	""			
+18701821	1056204	303	9/16/2026	200.0000	"Brensley Committee"	""	"138 Conant St. Ste 401"	"Beverly"	"MA"	"01915"	"Donation"		""	""	""		""	""			
+18701822	1056204	303	9/16/2026	100.0000	"Walsh Committee"	""	"248 Main Street"	"Winthrop"	"MA"	"02152"	"Donation"		""	""	""		""	""			
+18701823	1056204	303	9/16/2026	100.0000	"John Deaton for Senate"	""	"C/o Red Curve Solutions 100 Cummings Center Ste 306-p"	"Beverly"	"MA"	"01915"	"Donation"		""	""	""		""	""			
+18701824	1056204	303	9/16/2026	100.0000	"McAllister For Congress"	""	"103 Mattapoisett Neck Road"	"Mattapoisett"	"MA"	"02739"	"Donation"		""	""	""		""	""			

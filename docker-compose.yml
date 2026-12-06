@@ -1,0 +1,20 @@
+services:
+  postgres:
+    image: postgres:18
+    container_name: odp-postgres
+    environment:
+      POSTGRES_USER: odp_admin
+      POSTGRES_PASSWORD: odp_admin_dev
+      POSTGRES_DB: open_disclosure_portal
+    ports:
+      - "55432:5432"
+    volumes:
+      - odp_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U odp_admin -d open_disclosure_portal"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  odp_pgdata:

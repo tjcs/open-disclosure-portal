@@ -1,0 +1,715 @@
+"""Cover-sheet-primary reconciliation engine, gap classification, and Notice Coverage Rule."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from typing import Any
+
+import psycopg
+
+from adapters.base import LogicalReportDTO, ReportedLineDTO, ReportVersionDTO
+from odp.models import (
+    GapClass,
+    ReconciliationAuditSummary,
+    ReconciliationResult,
+    ReconciliationStatus,
+    SideReconciliation,
+)
+
+GAP_PRECEDENCE: dict[GapClass, int] = {
+    "our_bug": 4,
+    "filer_arithmetic": 3,
+    "out_of_scope_schedule": 2,
+    "unitemized": 1,
+    "none": 0,
+}
+
+# MA OCPF & general out-of-scope / sub-item / carried-loan transaction codes
+SUBITEM_TX_CODES = frozenset({"351", "352", "354", "951", "952", "954", "955", "956"})
+DEPOSIT_REFUND_EXCLUDED_TX_CODES = frozenset({"212", "305"})
+AGGREGATED_UNITEMIZED_TX_CODES = frozenset({"220", "320"})
+CARRIED_OVER_LOAN_TX_CODES = frozenset({"517", "518", "519", "520"})
+DISSOLUTION_LOAN_PAYOFF_TX_CODES = frozenset({"310"})
+
+# Periodic report families eligible to cover fast-tier notices
+PERIODIC_COVERING_FAMILIES = (
+    "year_end",
+    "pre_primary",
+    "pre_election",
+    "post_election",
+    "bank_report",
+    "semiannual",
+    "monthly",
+    "runoff",
+    "final",
+)
+
+OUT_OF_SCOPE_REPORT_FAMILIES = frozenset(
+    {
+        "subvendor",
+        "dissolution",
+        "credit_card",
+        "reimbursement",
+        "bank_report",
+        "ie_misc",
+        "special_session",
+        "unexpended",
+    }
+)
+
+# Max integer-cent drift allowed when agency exports 4-decimal sub-cent amounts (e.g. DECIMAL(19,4))
+# and multiple lines round per-row before summing.
+SUBCENT_ROUNDING_MAX_CENTS = 5
+
+
+def apply_line_classification_rules(
+    lines: Sequence[ReportedLineDTO],
+    *,
+    source_system: str = "",
+    agency_report_type_id: str = "",
+    report_family: str = "",
+) -> list[ReportedLineDTO]:
+    """Return normalized copies of lines with sub-item & cover-exclusion flags enforced."""
+    tx_codes_present = {line.tx_code for line in lines}
+    has_carried_loan_519 = bool(tx_codes_present & CARRIED_OVER_LOAN_TX_CODES)
+
+    normalized: list[ReportedLineDTO] = []
+    for line in lines:
+        eff_source = source_system or line.source_system
+        is_subitem = line.is_subitem
+        is_excluded = line.is_excluded_from_cover
+
+        # MA OCPF-specific numeric Record_Type_ID / Report_Type_ID accounting rules
+        if eff_source == "ma_ocpf":
+            if line.tx_code in SUBITEM_TX_CODES:
+                is_subitem = True
+
+            # Deposit Report (60): 212 (Refunded Merchant Fee) & 305 (Refunded CC Contrib) excluded from cover
+            if agency_report_type_id == "60" and line.tx_code in DEPOSIT_REFUND_EXCLUDED_TX_CODES:
+                is_excluded = True
+
+            # Carried-over / previously reported loans (517-520) are out-of-scope for current cash totals
+            if line.tx_code in CARRIED_OVER_LOAN_TX_CODES:
+                is_excluded = True
+
+            # Dissolution / carried-over loan payoff (310 paired with 517-520 on dissolution or loan reports)
+            if (
+                line.tx_code in DISSOLUTION_LOAN_PAYOFF_TX_CODES
+                and (has_carried_loan_519 or report_family == "dissolution")
+            ):
+                is_excluded = True
+
+        # Texas TEC schedule accounting rules:
+        # - Direct campaign expenditure beneficiary rows (ie_direct / cand.csv) attach to an EXPN row -> subitem
+        # - Non-political expenditures (I), investments (F3), loans (E/EJ/EL/ES/L), pledges (B/BJ/D),
+        #   credits (K), and travel (T) are excluded from political contribution/expenditure cover sums
+        if eff_source == "tx_tec":
+            if line.schedule == "ie_direct":
+                is_subitem = True
+                is_excluded = True
+            if line.tx_code in ("I", "F3", "E", "EJ", "EL", "ES", "L", "B", "BJ", "BJSS", "BSS", "D", "K", "T"):
+                is_excluded = True
+
+        if is_subitem != line.is_subitem or is_excluded != line.is_excluded_from_cover:
+            normalized.append(
+                line.model_copy(
+                    update={"is_subitem": is_subitem, "is_excluded_from_cover": is_excluded}
+                )
+            )
+        else:
+            normalized.append(line)
+    return normalized
+
+
+def _classify_side(
+    *,
+    side: str,
+    cover_total_cents: int,
+    regular_itemized_sum_cents: int,
+    agg_unitemized_line_cents: int,
+    unitemized_cover_cents: int,
+    excluded_sum_cents: int,
+    subitem_sum_cents: int,
+    inkind_offset_cents: int,
+    agency_itemized_total_cents: int | None,
+    cover_equation_broken: bool,
+    report_family: str,
+    excluded_schedules: Sequence[str],
+    has_quarantined_schedule: bool,
+    side_line_count: int = 0,
+) -> SideReconciliation:
+    """Classify a single side ('raised' or 'spent') using deterministic precedence."""
+    assert side in ("raised", "spent")
+
+    # Determine effective itemized sum (excluding aggregated 220/320 rows if unitemized_cover_cents already captures them)
+    if unitemized_cover_cents == 0 and agg_unitemized_line_cents > 0:
+        # Some reports emit 220/320 itemized summary rows without duplicating *_Unitemized_Total
+        effective_itemized_sum = regular_itemized_sum_cents
+        effective_unitemized = agg_unitemized_line_cents
+    else:
+        effective_itemized_sum = regular_itemized_sum_cents
+        effective_unitemized = unitemized_cover_cents
+
+    raw_gap = cover_total_cents - effective_itemized_sum
+
+    # 1. Exact match (or exact match when 220/320 is part of itemized without cover unitemized)
+    if effective_itemized_sum == cover_total_cents:
+        return SideReconciliation(
+            side=side,
+            cover_total_cents=cover_total_cents,
+            itemized_sum_cents=effective_itemized_sum,
+            unitemized_total_cents=effective_unitemized,
+            excluded_sum_cents=excluded_sum_cents,
+            agency_itemized_total_cents=agency_itemized_total_cents,
+            gap_cents=0,
+            gap_class="none",
+            reason=f"{side}: itemized sum equals cover total",
+        )
+
+    # 2. Unitemized match (avoiding double-counting 220/320 against *_Unitemized_Total)
+    if effective_unitemized != 0 and (effective_itemized_sum + effective_unitemized == cover_total_cents):
+        return SideReconciliation(
+            side=side,
+            cover_total_cents=cover_total_cents,
+            itemized_sum_cents=effective_itemized_sum,
+            unitemized_total_cents=effective_unitemized,
+            excluded_sum_cents=excluded_sum_cents,
+            agency_itemized_total_cents=agency_itemized_total_cents,
+            gap_cents=raw_gap,
+            gap_class="unitemized",
+            reason=f"{side}: itemized + unitemized ({effective_unitemized}) equals cover total",
+        )
+
+    if (
+        agg_unitemized_line_cents != 0
+        and effective_itemized_sum + agg_unitemized_line_cents == cover_total_cents
+    ):
+        return SideReconciliation(
+            side=side,
+            cover_total_cents=cover_total_cents,
+            itemized_sum_cents=effective_itemized_sum,
+            unitemized_total_cents=agg_unitemized_line_cents,
+            excluded_sum_cents=excluded_sum_cents,
+            agency_itemized_total_cents=agency_itemized_total_cents,
+            gap_cents=raw_gap,
+            gap_class="unitemized",
+            reason=f"{side}: itemized + aggregated unitemized lines (220/320) equals cover total",
+        )
+
+    # 2b. Sub-cent rounding tolerance for multi-decimal agency exports (e.g. OCPF DECIMAL(19,4))
+    # Bounded mathematically by half-cent-per-line drift (2 * abs(drift) <= side_line_count)
+    # and capped at SUBCENT_ROUNDING_MAX_CENTS (5c).
+    agency_drift = (
+        abs(effective_itemized_sum - agency_itemized_total_cents)
+        if agency_itemized_total_cents is not None
+        else 0
+    )
+    subcent_agency_match = (
+        agency_itemized_total_cents is not None
+        and side_line_count >= 2
+        and agency_drift <= SUBCENT_ROUNDING_MAX_CENTS
+        and (2 * agency_drift) <= side_line_count
+        and (agency_itemized_total_cents + effective_unitemized == cover_total_cents)
+    )
+    deposit_drift = abs(effective_itemized_sum + effective_unitemized - cover_total_cents)
+    subcent_deposit_match = (
+        report_family == "deposit_notice"
+        and side_line_count >= 2
+        and deposit_drift <= SUBCENT_ROUNDING_MAX_CENTS
+        and (2 * deposit_drift) <= side_line_count
+    )
+    if subcent_agency_match or subcent_deposit_match:
+        if effective_unitemized == 0:
+            return SideReconciliation(
+                side=side,
+                cover_total_cents=cover_total_cents,
+                itemized_sum_cents=effective_itemized_sum,
+                unitemized_total_cents=effective_unitemized,
+                excluded_sum_cents=excluded_sum_cents,
+                agency_itemized_total_cents=agency_itemized_total_cents,
+                gap_cents=raw_gap,
+                gap_class="none",
+                reason=(
+                    f"{side}: matches within sub-cent rounding tolerance "
+                    f"(diff={raw_gap}c across {side_line_count} lines)"
+                ),
+            )
+        return SideReconciliation(
+            side=side,
+            cover_total_cents=cover_total_cents,
+            itemized_sum_cents=effective_itemized_sum,
+            unitemized_total_cents=effective_unitemized,
+            excluded_sum_cents=excluded_sum_cents,
+            agency_itemized_total_cents=agency_itemized_total_cents,
+            gap_cents=raw_gap,
+            gap_class="unitemized",
+            reason=(
+                f"{side}: itemized + unitemized matches within sub-cent rounding tolerance "
+                f"(diff={cover_total_cents - effective_itemized_sum - effective_unitemized}c)"
+            ),
+        )
+
+    # 3. Out-of-scope schedule / sub-item / deposit refund / carried loan / in-kind offset
+    possible_excluded_offsets = {
+        excluded_sum_cents,
+        -excluded_sum_cents,
+        subitem_sum_cents,
+        excluded_sum_cents + subitem_sum_cents,
+        inkind_offset_cents,
+        -inkind_offset_cents,
+    }
+    delta_after_unitemized = cover_total_cents - (effective_itemized_sum + effective_unitemized)
+    if (
+        has_quarantined_schedule
+        or (delta_after_unitemized != 0 and delta_after_unitemized in possible_excluded_offsets)
+        or (raw_gap != 0 and raw_gap in possible_excluded_offsets)
+        or (
+            report_family in OUT_OF_SCOPE_REPORT_FAMILIES
+            and (excluded_sum_cents != 0 or subitem_sum_cents != 0 or cover_total_cents == 0)
+        )
+    ):
+        return SideReconciliation(
+            side=side,
+            cover_total_cents=cover_total_cents,
+            itemized_sum_cents=effective_itemized_sum,
+            unitemized_total_cents=effective_unitemized,
+            excluded_sum_cents=excluded_sum_cents,
+            agency_itemized_total_cents=agency_itemized_total_cents,
+            gap_cents=raw_gap,
+            gap_class="out_of_scope_schedule",
+            reason=f"{side}: delta explained by excluded/sub-item/out-of-scope schedule lines",
+        )
+
+    # 4. Filer arithmetic check:
+    # MUST verify our_itemized_sum == agency_itemized_total (when agency_itemized_total is present)
+    # BEFORE classifying as filer_arithmetic!
+    our_matches_agency_itemized = True
+    if agency_itemized_total_cents is not None:
+        our_matches_agency_itemized = (
+            effective_itemized_sum == agency_itemized_total_cents
+            or (effective_itemized_sum + agg_unitemized_line_cents == agency_itemized_total_cents)
+            or (
+                side_line_count >= 2
+                and abs(effective_itemized_sum - agency_itemized_total_cents)
+                <= SUBCENT_ROUNDING_MAX_CENTS
+                and (2 * abs(effective_itemized_sum - agency_itemized_total_cents))
+                <= side_line_count
+            )
+        )
+
+    agency_side_equation_broken = (
+        agency_itemized_total_cents is not None
+        and (agency_itemized_total_cents + unitemized_cover_cents != cover_total_cents)
+    )
+
+    if our_matches_agency_itemized and (agency_side_equation_broken or cover_equation_broken):
+        return SideReconciliation(
+            side=side,
+            cover_total_cents=cover_total_cents,
+            itemized_sum_cents=effective_itemized_sum,
+            unitemized_total_cents=effective_unitemized,
+            excluded_sum_cents=excluded_sum_cents,
+            agency_itemized_total_cents=agency_itemized_total_cents,
+            gap_cents=raw_gap,
+            gap_class="filer_arithmetic",
+            reason=f"{side}: parsed items match agency itemized subtotal, but filer cover-sheet arithmetic disagrees",
+        )
+
+    # 5. Unexplained discrepancy -> our_bug
+    return SideReconciliation(
+        side=side,
+        cover_total_cents=cover_total_cents,
+        itemized_sum_cents=effective_itemized_sum,
+        unitemized_total_cents=effective_unitemized,
+        excluded_sum_cents=excluded_sum_cents,
+        agency_itemized_total_cents=agency_itemized_total_cents,
+        gap_cents=raw_gap,
+        gap_class="our_bug",
+        reason=(
+            f"{side}: unexplained discrepancy (cover={cover_total_cents}, "
+            f"itemized={effective_itemized_sum}, agency_itemized={agency_itemized_total_cents})"
+        ),
+    )
+
+
+def reconcile_report(
+    version: ReportVersionDTO,
+    lines: Sequence[ReportedLineDTO],
+    *,
+    logical_report: LogicalReportDTO | None = None,
+    quarantined_schedules: set[str] | None = None,
+    is_itemized_quarantined: bool = False,
+    is_filing_quarantined: bool = False,
+) -> ReconciliationResult:
+    """Reconcile cover-sheet totals against parsed itemized lines using exact integer cents."""
+    source_system = logical_report.source_system if logical_report else version.source_system
+    report_family = logical_report.report_family if logical_report else ""
+    agency_report_type_id = logical_report.agency_report_type_id if logical_report else ""
+    normalized_lines = apply_line_classification_rules(
+        lines,
+        source_system=source_system,
+        agency_report_type_id=agency_report_type_id,
+        report_family=report_family,
+    )
+    agg_tx_codes = AGGREGATED_UNITEMIZED_TX_CODES if source_system == "ma_ocpf" else frozenset()
+
+    # Sum itemized amounts excluding subitems, cover-excluded rows, and MA aggregated 220/320 rows
+    regular_raised = sum(
+        line.amount_cents
+        for line in normalized_lines
+        if line.direction == "in"
+        and not line.is_subitem
+        and not line.is_excluded_from_cover
+        and line.tx_code not in agg_tx_codes
+    )
+    regular_spent = sum(
+        line.amount_cents
+        for line in normalized_lines
+        if line.direction == "out"
+        and not line.is_subitem
+        and not line.is_excluded_from_cover
+        and line.tx_code not in agg_tx_codes
+    )
+
+    if is_filing_quarantined:
+        return ReconciliationResult(
+            itemized_raised_sum_cents=regular_raised,
+            itemized_spent_sum_cents=regular_spent,
+            reconciliation_status="quarantined",
+            reconciliation_gap_cents=0,
+            reconciliation_gap_class=None,
+            reconciliation_notes="Filing is quarantined pending schema/content resolution.",
+            excluded_schedules=sorted(set(version.excluded_schedules)),
+        )
+
+    if is_itemized_quarantined or version.tier == "fast" or not version.is_verified:
+        note = (
+            "Itemized schedule quarantined; cover sheet preserved pending verification."
+            if is_itemized_quarantined
+            else "Fast-tier filing; line-item verification pending."
+        )
+        return ReconciliationResult(
+            itemized_raised_sum_cents=regular_raised,
+            itemized_spent_sum_cents=regular_spent,
+            reconciliation_status="pending_verification",
+            reconciliation_gap_cents=0,
+            reconciliation_gap_class=None,
+            reconciliation_notes=note,
+            excluded_schedules=sorted(
+                set(version.excluded_schedules) | (quarantined_schedules or set())
+            ),
+        )
+
+    agg_in = sum(
+        line.amount_cents
+        for line in normalized_lines
+        if line.direction == "in"
+        and not line.is_subitem
+        and not line.is_excluded_from_cover
+        and line.tx_code in agg_tx_codes
+    )
+    agg_out = sum(
+        line.amount_cents
+        for line in normalized_lines
+        if line.direction == "out"
+        and not line.is_subitem
+        and not line.is_excluded_from_cover
+        and line.tx_code in agg_tx_codes
+    )
+
+    excluded_in = sum(
+        line.amount_cents
+        for line in normalized_lines
+        if line.direction == "in" and line.is_excluded_from_cover
+    )
+    excluded_out = sum(
+        line.amount_cents
+        for line in normalized_lines
+        if line.direction == "out" and line.is_excluded_from_cover
+    )
+    subitem_in = sum(
+        line.amount_cents
+        for line in normalized_lines
+        if line.direction == "in" and line.is_subitem
+    )
+    subitem_out = sum(
+        line.amount_cents
+        for line in normalized_lines
+        if line.direction == "out" and line.is_subitem
+    )
+    inkind_line_sum = sum(
+        line.amount_cents
+        for line in normalized_lines
+        if line.schedule == "inkind" and not line.is_subitem
+    )
+
+    excluded_schedules = set(version.excluded_schedules)
+    for line in normalized_lines:
+        if line.is_subitem or line.is_excluded_from_cover:
+            excluded_schedules.add(line.schedule)
+
+    q_schedules = quarantined_schedules or set()
+    line_schedules = {line.schedule for line in normalized_lines}
+    has_quarantined_sched = bool(q_schedules & line_schedules) or bool(q_schedules)
+
+    # Check overall cash-balance equation when both start and end balances are present
+    # (skip credit_card statements, where Payments_Made reduces Start_Balance to End_Balance with spent_cents=0)
+    cover_equation_broken = False
+    if (
+        report_family != "credit_card"
+        and version.beginning_balance_cents is not None
+        and version.cash_on_hand_cents is not None
+    ):
+        expected_end = (
+            version.beginning_balance_cents + version.raised_cents - version.spent_cents
+        )
+        if expected_end != version.cash_on_hand_cents:
+            cover_equation_broken = True
+
+    raised_line_count = sum(
+        1
+        for line in normalized_lines
+        if line.direction == "in"
+        and not line.is_subitem
+        and not line.is_excluded_from_cover
+        and line.tx_code not in agg_tx_codes
+    )
+    spent_line_count = sum(
+        1
+        for line in normalized_lines
+        if line.direction == "out"
+        and not line.is_subitem
+        and not line.is_excluded_from_cover
+        and line.tx_code not in agg_tx_codes
+    )
+
+    raised_detail = _classify_side(
+        side="raised",
+        cover_total_cents=version.raised_cents,
+        regular_itemized_sum_cents=regular_raised,
+        agg_unitemized_line_cents=agg_in,
+        unitemized_cover_cents=version.unitemized_raised_cents,
+        excluded_sum_cents=excluded_in,
+        subitem_sum_cents=subitem_in,
+        inkind_offset_cents=inkind_line_sum or version.inkind_cents,
+        agency_itemized_total_cents=version.agency_itemized_raised_cents,
+        cover_equation_broken=cover_equation_broken,
+        report_family=report_family,
+        excluded_schedules=sorted(excluded_schedules),
+        has_quarantined_schedule=has_quarantined_sched,
+        side_line_count=raised_line_count,
+    )
+
+    spent_detail = _classify_side(
+        side="spent",
+        cover_total_cents=version.spent_cents,
+        regular_itemized_sum_cents=regular_spent,
+        agg_unitemized_line_cents=agg_out,
+        unitemized_cover_cents=version.unitemized_spent_cents,
+        excluded_sum_cents=excluded_out,
+        subitem_sum_cents=subitem_out,
+        inkind_offset_cents=inkind_line_sum or version.inkind_cents,
+        agency_itemized_total_cents=version.agency_itemized_spent_cents,
+        cover_equation_broken=cover_equation_broken,
+        report_family=report_family,
+        excluded_schedules=sorted(excluded_schedules),
+        has_quarantined_schedule=has_quarantined_sched,
+        side_line_count=spent_line_count,
+    )
+
+    # Worst-case precedence: our_bug > filer_arithmetic > out_of_scope_schedule > unitemized > none
+    if GAP_PRECEDENCE[raised_detail.gap_class] >= GAP_PRECEDENCE[spent_detail.gap_class]:
+        overall_gap_class: GapClass = raised_detail.gap_class
+    else:
+        overall_gap_class = spent_detail.gap_class
+
+    # If cover equation itself is broken even when itemized matched (rare edge case)
+    if overall_gap_class == "none" and cover_equation_broken and not normalized_lines:
+        overall_gap_class = "filer_arithmetic"
+
+    if raised_detail.gap_cents != 0 and spent_detail.gap_cents == 0:
+        overall_gap_cents = raised_detail.gap_cents
+    elif spent_detail.gap_cents != 0 and raised_detail.gap_cents == 0:
+        overall_gap_cents = spent_detail.gap_cents
+    elif raised_detail.gap_cents == 0 and spent_detail.gap_cents == 0:
+        overall_gap_cents = 0
+    else:
+        overall_gap_cents = abs(raised_detail.gap_cents) + abs(spent_detail.gap_cents)
+
+    if version.version_status == "unresolved":
+        status: ReconciliationStatus = "unresolved_withheld"
+    elif overall_gap_class == "none":
+        status = "matched"
+    else:
+        status = "classified_gap"
+
+    notes = f"{raised_detail.reason}; {spent_detail.reason}"
+    if version.version_status == "unresolved":
+        notes = f"Unresolved lineage (totals withheld). {notes}"
+
+    return ReconciliationResult(
+        itemized_raised_sum_cents=regular_raised,
+        itemized_spent_sum_cents=regular_spent,
+        reconciliation_status=status,
+        reconciliation_gap_cents=overall_gap_cents,
+        reconciliation_gap_class=overall_gap_class,
+        reconciliation_notes=notes,
+        excluded_schedules=sorted(excluded_schedules | q_schedules),
+        raised_detail=raised_detail,
+        spent_detail=spent_detail,
+    )
+
+
+def apply_notice_coverage(
+    conn: psycopg.Connection[Any],
+    *,
+    source_system: str,
+) -> int:
+    """
+    Apply the Notice Coverage Rule in SQL without fuzzy row deduplication.
+
+    Links fast-tier notices (is_fast_notice = TRUE) to an active, verified periodic
+    report for the same committee_ns_id where:
+      COALESCE(notice.period_end, notice.period_start, notice_version.agency_filed_at::date)
+      falls within [periodic.period_start, periodic.period_end].
+    """
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            WITH candidate_notices AS (
+              SELECT
+                lr.logical_report_id AS notice_logical_id,
+                lr.committee_ns_id,
+                COALESCE(
+                  lr.period_end,
+                  lr.period_start,
+                  MAX(rv.agency_filed_at::date)
+                ) AS effective_date
+              FROM logical_reports lr
+              INNER JOIN report_versions rv
+                ON rv.logical_report_id = lr.logical_report_id
+              INNER JOIN release_watermarks rw
+                ON rw.release_id = rv.release_id
+              WHERE lr.source_system = %s
+                AND lr.is_fast_notice = TRUE
+                AND lr.covered_by_report_id IS NULL
+                AND rw.status = 'published'
+                AND NOT rv.is_rolled_back
+                AND rv.superseded_at IS NULL
+              GROUP BY lr.logical_report_id, lr.committee_ns_id, lr.period_end, lr.period_start
+            ),
+            matching_periodic AS (
+              SELECT DISTINCT ON (cn.notice_logical_id)
+                cn.notice_logical_id,
+                plr.logical_report_id AS periodic_logical_id
+              FROM candidate_notices cn
+              INNER JOIN logical_reports plr
+                ON plr.source_system = %s
+               AND plr.committee_ns_id = cn.committee_ns_id
+               AND plr.is_fast_notice = FALSE
+               AND plr.report_family = ANY(%s)
+               AND plr.period_start IS NOT NULL
+               AND plr.period_end IS NOT NULL
+               AND cn.effective_date IS NOT NULL
+               AND plr.period_start <= cn.effective_date
+               AND cn.effective_date <= plr.period_end
+              INNER JOIN report_versions prv
+                ON prv.logical_report_id = plr.logical_report_id
+              INNER JOIN release_watermarks prw
+                ON prw.release_id = prv.release_id
+              WHERE prw.status = 'published'
+                AND NOT prv.is_rolled_back
+                AND prv.superseded_at IS NULL
+                AND prv.is_verified = TRUE
+                AND prv.version_status <> 'unresolved'
+              ORDER BY
+                cn.notice_logical_id,
+                (plr.period_end - plr.period_start) ASC,
+                prv.agency_filed_at DESC NULLS LAST,
+                prv.first_seen_at DESC
+            )
+            UPDATE logical_reports target
+            SET
+              covered_by_report_id = mp.periodic_logical_id,
+              coverage_marked_at = now()
+            FROM matching_periodic mp
+            WHERE target.logical_report_id = mp.notice_logical_id
+              AND target.covered_by_report_id IS NULL;
+            """,
+            (source_system, source_system, list(PERIODIC_COVERING_FAMILIES)),
+        )
+        return cur.rowcount or 0
+
+
+def verify_reconciliation_invariants(
+    conn: psycopg.Connection[Any],
+    *,
+    source_system: str | None = None,
+) -> ReconciliationAuditSummary:
+    """
+    Audit ALL published, non-rolled-back report_versions (active and superseded/backfilled)
+    for reconciliation status and our_bug = 0 invariant.
+    """
+    params: tuple[Any, ...] = ()
+    where_clause = """
+      WHERE rw.status = 'published'
+        AND NOT rv.is_rolled_back
+    """
+    if source_system:
+        where_clause += " AND rv.source_system = %s"
+        params = (source_system,)
+
+    with conn.cursor() as cur:
+        cur.execute(
+            f"""
+            SELECT
+              rv.reconciliation_status,
+              COALESCE(rv.reconciliation_gap_class, 'none_null') AS gap_class,
+              count(*)::BIGINT AS cnt,
+              count(*) FILTER (WHERE rv.superseded_at IS NULL)::BIGINT AS active_cnt
+            FROM report_versions rv
+            INNER JOIN release_watermarks rw ON rw.release_id = rv.release_id
+            {where_clause}
+            GROUP BY rv.reconciliation_status, COALESCE(rv.reconciliation_gap_class, 'none_null');
+            """,
+            params,
+        )
+        rows = cur.fetchall()
+
+        by_status: dict[str, int] = {}
+        by_gap_class: dict[str, int] = {}
+        total_published = 0
+        total_active = 0
+        for row in rows:
+            cnt = int(row["cnt"])
+            active_cnt = int(row["active_cnt"])
+            total_published += cnt
+            total_active += active_cnt
+            st = row["reconciliation_status"]
+            gc = row["gap_class"]
+            by_status[st] = by_status.get(st, 0) + cnt
+            by_gap_class[gc] = by_gap_class.get(gc, 0) + cnt
+
+        cur.execute(
+            f"""
+            SELECT rv.version_id
+            FROM report_versions rv
+            INNER JOIN release_watermarks rw ON rw.release_id = rv.release_id
+            {where_clause}
+              AND rv.reconciliation_gap_class = 'our_bug'
+            ORDER BY rv.version_id
+            LIMIT 100;
+            """,
+            params,
+        )
+        bug_ids = [row["version_id"] for row in cur.fetchall()]
+
+    return ReconciliationAuditSummary(
+        source_system=source_system,
+        total_active_versions=total_active,
+        total_published_versions=total_published,
+        by_status=by_status,
+        by_gap_class=by_gap_class,
+        our_bug_count=by_gap_class.get("our_bug", 0),
+        our_bug_version_ids=bug_ids,
+    )

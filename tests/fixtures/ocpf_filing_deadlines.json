@@ -1,0 +1,20 @@
+[
+  {
+    "id": 241,
+    "periodId": 241,
+    "filingPeriodTypeId": 24,
+    "filingPeriodTypeDescription": "Year-End",
+    "filingPeriodTypeGroupId": 1,
+    "code": "01-2026-YE",
+    "description": "2026 Year-End",
+    "reportYear": 2026,
+    "mayoralGroupId": 0,
+    "deadlineDisplay": "1/20/2027",
+    "startDateDisplay": "1/1/2026",
+    "endDateDisplay": "12/31/2026",
+    "noticeDateDisplay": "12/28/2026",
+    "dateDisplayDay": 20,
+    "dateDisplayMonth": "Jan",
+    "dateDisplayYear": 2027
+  }
+]

@@ -1,0 +1,66 @@
+name: CI — Migrations, Pytest & Next.js Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  backend-tests:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: odp_admin
+          POSTGRES_PASSWORD: odp_admin_dev
+          POSTGRES_DB: open_disclosure_portal
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_ADMIN_URL: postgresql://odp_admin:odp_admin_dev@127.0.0.1:55432/open_disclosure_portal
+      DATABASE_PORTAL_URL: postgresql://odp_portal_ro:odp_portal_ro_dev@127.0.0.1:55432/open_disclosure_portal
+      DATABASE_TEST_ADMIN_URL: postgresql://odp_admin:odp_admin_dev@127.0.0.1:55432/open_disclosure_portal_test
+      DATABASE_TEST_PORTAL_URL: postgresql://odp_portal_ro:odp_portal_ro_dev@127.0.0.1:55432/open_disclosure_portal_test
+      ODP_PORTAL_RO_PASSWORD: odp_portal_ro_dev
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.13"
+      - name: Install Python dependencies
+        run: uv pip install --system -e ".[dev]"
+      - name: Create test database
+        run: |
+          psql "$DATABASE_ADMIN_URL" -c "CREATE DATABASE open_disclosure_portal_test OWNER odp_admin;"
+      - name: Run migrations on primary and test databases
+        run: |
+          python -m db.migrate
+          DATABASE_ADMIN_URL="$DATABASE_TEST_ADMIN_URL" python -m db.migrate
+      - name: Run pytest suite (excluding live local-cache test)
+        run: pytest -v -k "not test_live_open_disclosure_portal_2026_ingest_and_zero_bug and not test_cached_2026_bulk_schemas_and_bounded_reconcile"
+
+  frontend-build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: web/package-lock.json
+      - name: Install dependencies
+        run: npm ci
+      - name: TypeScript typecheck
+        run: npx tsc --noEmit
+      - name: Production Next.js build
+        run: npm run build

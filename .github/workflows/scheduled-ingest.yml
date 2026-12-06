@@ -1,0 +1,121 @@
+name: Scheduled Multi-State Ingestion (MA OCPF & TX TEC)
+
+on:
+  schedule:
+    # Nightly Verified Tier at 12:15 UTC (~7:15 AM ET, after both MA OCPF ~3:30 AM ET and TX TEC ~6:35 AM ET updates)
+    - cron: "15 12 * * *"
+    # Fast Tier recent-filings poll every 30 minutes
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Ingestion mode (verified, fast, or both)"
+        required: true
+        default: "verified"
+        type: choice
+        options:
+          - verified
+          - fast
+          - both
+      source:
+        description: "Jurisdiction source to run"
+        required: true
+        default: "all"
+        type: choice
+        options:
+          - all
+          - ma_ocpf
+          - tx_tec
+      cycle_year:
+        description: "Cycle year to ingest"
+        required: false
+        default: "2026"
+        type: string
+      tx_limit_reports:
+        description: "Optional report cap for TX TEC verified run (blank = full cycle)"
+        required: false
+        default: "2500"
+        type: string
+
+concurrency:
+  group: odp-scheduled-ingest
+  cancel-in-progress: false
+
+jobs:
+  ingest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      DATABASE_ADMIN_URL: ${{ secrets.DATABASE_ADMIN_URL }}
+      DATABASE_PORTAL_URL: ${{ secrets.DATABASE_PORTAL_URL }}
+      ODP_PORTAL_RO_PASSWORD: ${{ secrets.ODP_PORTAL_RO_PASSWORD }}
+      ODP_DATA_DIR: /tmp/odp-data
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.13"
+      - name: Install Python dependencies
+        run: uv pip install --system -e "."
+
+      - name: Determine run mode
+        id: mode
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "run_verified=$([ "${{ inputs.mode }}" = "verified" ] || [ "${{ inputs.mode }}" = "both" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+            echo "run_fast=$([ "${{ inputs.mode }}" = "fast" ] || [ "${{ inputs.mode }}" = "both" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+            echo "source=${{ inputs.source }}" >> "$GITHUB_OUTPUT"
+            echo "year=${{ inputs.cycle_year }}" >> "$GITHUB_OUTPUT"
+            echo "tx_limit=${{ inputs.tx_limit_reports }}" >> "$GITHUB_OUTPUT"
+          elif [ "${{ github.event.schedule }}" = "15 12 * * *" ]; then
+            echo "run_verified=true" >> "$GITHUB_OUTPUT"
+            echo "run_fast=true" >> "$GITHUB_OUTPUT"
+            echo "source=all" >> "$GITHUB_OUTPUT"
+            echo "year=2026" >> "$GITHUB_OUTPUT"
+            echo "tx_limit=2500" >> "$GITHUB_OUTPUT"
+          else
+            echo "run_verified=false" >> "$GITHUB_OUTPUT"
+            echo "run_fast=true" >> "$GITHUB_OUTPUT"
+            echo "source=ma_ocpf" >> "$GITHUB_OUTPUT"
+            echo "year=2026" >> "$GITHUB_OUTPUT"
+            echo "tx_limit=" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Ensure Neon migrations & odp_portal_ro grants
+        run: python -m db.migrate
+
+      - name: Verified Tier — Massachusetts OCPF
+        if: steps.mode.outputs.run_verified == 'true' && (steps.mode.outputs.source == 'all' || steps.mode.outputs.source == 'ma_ocpf')
+        run: |
+          python -m odp.cli ingest --source ma_ocpf --year "${{ steps.mode.outputs.year }}" --backfill-amendments 25 | tee /tmp/cadence-ma-verified.json
+          python -m odp.cli run-detectors --source ma_ocpf --year "${{ steps.mode.outputs.year }}" | tee /tmp/cadence-ma-detectors.json
+
+      - name: Verified Tier — Texas TEC
+        if: steps.mode.outputs.run_verified == 'true' && (steps.mode.outputs.source == 'all' || steps.mode.outputs.source == 'tx_tec')
+        run: |
+          EXTRA_ARGS=""
+          if [ -n "${{ steps.mode.outputs.tx_limit }}" ]; then
+            EXTRA_ARGS="--limit-reports ${{ steps.mode.outputs.tx_limit }}"
+          fi
+          python -m odp.cli ingest --source tx_tec --year "${{ steps.mode.outputs.year }}" --backfill-amendments 0 $EXTRA_ARGS | tee /tmp/cadence-tx-verified.json
+          python -m odp.cli run-detectors --source tx_tec --year "${{ steps.mode.outputs.year }}" | tee /tmp/cadence-tx-detectors.json
+
+      - name: Fast Tier — Massachusetts OCPF recent poll
+        if: steps.mode.outputs.run_fast == 'true' && (steps.mode.outputs.source == 'all' || steps.mode.outputs.source == 'ma_ocpf')
+        run: |
+          python -m odp.cli poll-fast --source ma_ocpf --limit 100 | tee /tmp/cadence-ma-fast.json
+
+      - name: Verify reconciliation invariant (our_bug = 0)
+        run: |
+          python -m odp.cli verify-reconciliation | tee /tmp/reconciliation-audit.json
+
+      - name: Upload cadence & audit artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cadence-audit-${{ github.run_id }}
+          path: |
+            /tmp/cadence-*.json
+            /tmp/reconciliation-audit.json
+          if-no-files-found: ignore
+          retention-days: 30
