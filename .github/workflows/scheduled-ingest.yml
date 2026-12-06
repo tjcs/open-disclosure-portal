@@ -57,7 +57,7 @@ jobs:
           python-version: "3.13"
       - name: Install Python dependencies
         run: |
-          uv venv --python 3.13 .venv
+          uv venv --clear --python 3.13 .venv
           uv pip install --python .venv/bin/python -e "."
 
       - name: Determine run mode
