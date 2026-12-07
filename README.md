@@ -1,16 +1,30 @@
-# Open Disclosure Portal (v3.0 Reference MVP)
+# Open Disclosure Portal (v3.0 — Multi-State Production Portal)
 
-**Dual-Use Reference Public Disclosure Portal & Newsroom Filing Tracker** — loaded with live Massachusetts OCPF 2026 campaign finance filings and architected cleanly behind a pluggable `StateAdapter` boundary so any state agency's native filing stream or State #2 (e.g., NY NYSBOE) can be added without rewriting the bitemporal Postgres core, reconciliation engine, or Next.js portal.
+**Live Public Portal:** **[https://open-disclosure-portal.vercel.app](https://open-disclosure-portal.vercel.app)**  
+**Source Repository:** **[https://github.com/tjcs/open-disclosure-portal](https://github.com/tjcs/open-disclosure-portal)**
+
+**Dual-Use Reference Public Disclosure Portal & Newsroom Filing Tracker** — deployed live on **Vercel + Neon PostgreSQL 18 + GitHub Actions** with auto-updating **Massachusetts OCPF (`ma_ocpf`)** and **Texas Ethics Commission (`tx_tec`)** 2026 campaign finance filings, architected cleanly behind a pluggable `StateAdapter` boundary so any state agency's native filing stream or additional states can be added without rewriting the bitemporal Postgres core, reconciliation engine, or Next.js portal.
+
+---
+
+## Live Production Deployment & Automation
+
+| Component | Production Service | Details |
+| :--- | :--- | :--- |
+| **Public Web Portal** | **Vercel** (`https://open-disclosure-portal.vercel.app`) | Next.js 15 + TypeScript, WCAG 2.1 AA, public access (no login gate), connects strictly via least-privilege `odp_portal_ro` pooled role (`DATABASE_PORTAL_URL`). |
+| **Database** | **Neon PostgreSQL 18** (`aws-us-east-1`, `iad1`) | 4-layer bitemporal schema (`001`–`008`), `pg_trgm` + GIN `search_tsv` indexes, `odp_portal_ro` role restricted to allowlisted `v_*` views and `watchlist` only. |
+| **Scheduled Ingestion** | **GitHub Actions** (`.github/workflows/scheduled-ingest.yml`) | **Every 30 min:** MA OCPF Fast-Tier poll (`api.ocpf.us`). **Nightly 12:15 UTC:** Verified-Tier sync for MA OCPF + TX TEC, newsroom detectors, `verify-reconciliation` (`our_bug = 0` gate with `set -euo pipefail`), and 30-day cadence audit artifacts. |
+| **Continuous Integration** | **GitHub Actions** (`.github/workflows/ci.yml`) | Runs Postgres 18 migrations, full `pytest` suite (`37` tests), Next.js `tsc --noEmit`, and production `next build` on every push and PR. |
 
 ---
 
 ## Key Guarantees
 
-- **Cover-Sheet-First Reconciliation (`our_bug = 0`):** Cover-sheet totals (`Raised`, `Spent`, `Cash on Hand`, `Loans`, `Debts`) are authoritative. Every cover-vs-itemized discrepancy is deterministically classified (`unitemized`, `out_of_scope_schedule`, `filer_arithmetic`, `our_bug = 0`), and fast-tier notices link explicitly via `covered_by_report_id` without fuzzy row deduplication.
-- **Bitemporal Lineage & Amendment Preservation:** Superseded originals excluded from OCPF nightly bulk archives (such as `1048407 -> 1056204`) are preserved via bitemporal `report_versions` (`first_seen_at`, `superseded_at`, `release_id`, `is_rolled_back`) and API backfill. Conflicting periods enter `unresolved` status, withholding combined headline totals and suppressing automated alerts.
-- **Zero Residential Street Addresses:** Individual street addresses are isolated in restricted columns (`raw_street_address`) and excluded from every Layer 4 `v_*` view, the `odp_portal_ro` database role, full-text/`pg_trgm` indexes, newsroom digests, and RFC-4180 CSV exports (**city, state, and ZIP only**).
+- **Cover-Sheet-First Reconciliation (`our_bug = 0` Across Both States):** Cover-sheet totals (`Raised`, `Spent`, `Cash on Hand`, `Loans`, `Debts`) are authoritative. Every cover-vs-itemized discrepancy is deterministically classified (`unitemized`, `out_of_scope_schedule`, `filer_arithmetic`, `our_bug = 0`), and fast-tier notices link explicitly via `covered_by_report_id` without fuzzy row deduplication.
+- **Bitemporal Lineage & Amendment Preservation:** Superseded originals — whether recovered via OCPF API backfill (`1048407 -> 1056204`) or preserved chronologically from TEC `infoOnlyFlag = 'Y' -> 'N'` / `COR*` chains (`101055635 -> 101064425`, `101070390 -> 101073060`) — are stored with `first_seen_at`, `superseded_at`, `release_id`, and `is_rolled_back`. Conflicting unlinked overlapping periods enter `unresolved` status, withholding combined headline totals and suppressing automated reporter emails.
+- **Zero Residential Street Addresses:** Individual street addresses are isolated in restricted columns (`raw_street_address`) and excluded from every Layer 4 `v_*` view, the `odp_portal_ro` database role, full-text/`pg_trgm` indexes (`search_tsv`), newsroom digests, and RFC-4180 CSV exports (**city, state, and ZIP only**).
 - **Statutory Suppression Surviving `as_of` & Rollback:** Active `suppressions` filter both current views and historical `v_reports_as_of` / `v_lines_as_of` queries, persist across `release_watermarks` rollbacks, and record immutable entries in `tombstone_audit_log`.
-- **Strict Editorial Neutrality & WCAG 2.1 AA:** No rankings, scores, or editorializing; every figure is labeled *"as reported by the filer"* with a direct official agency source link.
+- **Strict Editorial Neutrality & WCAG 2.1 AA:** No rankings, scores, or editorializing; every figure is labeled *"as reported by the filer"* with a direct official state agency source link.
 
 ---
 
@@ -27,11 +41,14 @@
           +--------------------------+--------------------------+
           |                                                     |
 +---------v-------------------+                     +-----------v---------------+
-| adapters/ma_ocpf/ (Pilot)   |                     | Future State #2 / Native  |
-| - Fast Tier: api.ocpf.us    |                     | Agency Stream             |
-| - Verified: Azure Blob ZIPs |                     | (e.g. adapters/ny_nysboe) |
-+---------+-------------------+                     +---------------------------+
-          |
+| adapters/ma_ocpf/ (State 1) |                     | adapters/tx_tec/ (State 2)|
+| - Fast Tier: api.ocpf.us    |                     | - Verified: TEC_CF_CSV.zip|
+| - Verified: Azure Blob ZIPs |                     | - Inline COR* lineage,    |
+| - API amendment backfill    |                     |   cand.csv DCE IEs, F2/F4 |
++---------+-------------------+                     +-----------+---------------+
+          |                                                     |
+          +--------------------------+--------------------------+
+                                     |
           v  Transactional release_id watermarks + per-file/filing quarantine
 +-------------------------------------------------------------------------+
 |                 4-Layer PostgreSQL 18 Bitemporal Core                   |
@@ -49,10 +66,37 @@
                                      v
 +-------------------------------------------------------------------------+
 |            Next.js + TypeScript Portal (web/, WCAG 2.1 AA)              |
-|  /  ·  /committees/[id]  ·  /filings/[id]/diff  ·  /watchlist           |
-|  /digests  ·  /about/disclosure  ·  /corrections  ·  /api/export        |
+|  /  ·  /?source=ma_ocpf|tx_tec  ·  /committees/[id]  ·  /filings/[id]/  |
+|  diff  ·  /watchlist  ·  /digests  ·  /about/disclosure  ·  /corrections|
 +-------------------------------------------------------------------------+
 ```
+
+---
+
+## Live Multi-State Verification Results (Neon Postgres 18 + Vercel)
+
+Verified against live **Massachusetts OCPF** 2026 datasets (`ocpf-2026-reports.zip`, `ocpf-filers.zip`, `independent-spending-report-data.zip`, `api.ocpf.us`) and **Texas Ethics Commission** 2026 bulk exports (`TEC_CF_CSV.zip`):
+
+| Metric | Massachusetts (`ma_ocpf`) | Texas (`tx_tec`) | Combined Live Production |
+| :--- | ---: | ---: | ---: |
+| **Committees** | `10,335` | `1,198` | **`11,533`** |
+| **Logical Reports** | `42,115` | `1,578` | **`43,693`** |
+| **Published Report Versions (active + superseded)** | `42,141` | `2,000` | **`44,141`** |
+| **Normalized Itemized Lines (`reported_lines`)** | `553,637` | `1,902,628` | **`2,456,265`** |
+| **Expected Filing Calendar Entries** | `6,137` | `750` | **`6,887`** |
+| **Targeted Independent Expenditures (`v_targeted_ies`)** | `1,011` | `5,042` | **`6,053`** |
+| **New Committees (30-day window)** | `20` | `13` | **`33`** |
+| **Covered Fast Notices (`covered_by_report_id`)** | `23,172` | `3` | **`23,175`** |
+| **Deduplicated Digest Alerts (`alert_outbox`)** | `3,307` | `5,389` | **`8,696`** |
+| **Reconciliation `our_bug_count`** | **`0`** | **`0`** | **`0`** |
+
+- **Production Reconciliation Breakdown (`odp.cli verify-reconciliation` across all `44,141` published versions):**
+  - **MA OCPF (`42,141`):** `matched: 39,928` | `classified_gap (unitemized): 1,198` | `classified_gap (out_of_scope_schedule): 927` | `pending_verification (Fast Tier): 87` | `quarantined: 1` (`1049677` upstream export contradiction) | **`our_bug_count: 0`**.
+  - **TX TEC (`2,000` high-impact balanced production slice):** `matched: 1,565` | `classified_gap (unitemized): 417` | `classified_gap (filer_arithmetic): 1` (`101070390 -> 101073060`) | `unresolved_withheld: 17` | **`our_bug_count: 0`**.
+  - **Full-Cycle TX TEC Local Audit (all `18,764` 2026 filings / `4,481,394` line items):** `matched: 15,432` | `unitemized: 3,269` | `out_of_scope_schedule: 58` (`KEYED` paper + `LEG` caucus) | `filer_arithmetic: 1` | `quarantined: 4` | **`our_bug_count: 0`** (see [`docs/tx-tec-adapter-notes.md`](docs/tx-tec-adapter-notes.md)).
+- **Automated Test Suites:**
+  - **`pytest -v`:** **`37 passed`** (bitemporal lineage, MA + TX adapters & real-data reconciliation edge cases, `unresolved` withholding, per-file/per-filing quarantine, alert deduplication, `as_of` & rollback-safe statutory suppressions, immutable `tombstone_audit_log`, `odp_portal_ro` role isolation, detectors).
+  - **Playwright E2E (`chromium-headless`, strictly `headless: true`) against live `https://open-disclosure-portal.vercel.app`:** **`7 passed in 44.2s`** (health, balanced MA+TX live feed & mobile 375px overflow, GIN-indexed global search across 2.45M lines, committee profile + watchlist toggle + CSV export + `?as_of=`, amendment diff, `/watchlist` + `/digests` + `/about/disclosure` + `/corrections`, multi-state `/?source=ma_ocpf` & `/?source=tx_tec`, WCAG 2.1 AA, zero residential street addresses).
 
 ---
 
@@ -61,7 +105,7 @@
 ### Prerequisites
 - **Python 3.13+** (`uv` virtualenv at `.venv/`)
 - **Node.js 22+ / npm**
-- **PostgreSQL 18** (Homebrew `postgresql@18` via `./scripts/pg_local.sh`, or Docker via `docker-compose.yml`)
+- **PostgreSQL 18** (Homebrew `postgresql@18` via `./scripts/pg_local.sh`, Docker via `docker-compose.yml`, or Neon Postgres 18)
 
 ### 1. Python Virtualenv & Environment Configuration
 ```bash
@@ -73,135 +117,74 @@ Default local connection strings in `.env.example` target port `55432`:
 - `DATABASE_PORTAL_URL=postgresql://odp_portal_ro:odp_portal_ro_dev@127.0.0.1:55432/open_disclosure_portal`
 
 ### 2. Provision PostgreSQL 18 & Run Migrations
-
-**Option A — Local Homebrew PostgreSQL 18 (default):**
 ```bash
-./scripts/pg_local.sh start
-.venv/bin/python -m db.migrate
+./scripts/pg_local.sh start        # or: docker compose up -d postgres
+.venv/bin/python -m db.migrate     # applies 001..008 idempotently + odp_portal_ro grants
 ```
 
-**Option B — Docker Compose:**
+### 3. Live Multi-State Ingestion, Detectors & Reconciliation
 ```bash
-docker compose up -d postgres
-.venv/bin/python -m db.migrate
-```
-*(Wait until `odp-postgres` passes its `pg_isready` healthcheck; `db.migrate` is idempotent and ensures roles, extensions, tables, views, and indexes are up to date.)*
+# Massachusetts OCPF (Verified Tier + API amendment backfill + Fast Tier poll)
+.venv/bin/python -m odp.cli ingest --source ma_ocpf --year 2026 --backfill-amendments 25
+.venv/bin/python -m odp.cli poll-fast --source ma_ocpf --limit 200
+.venv/bin/python -m odp.cli run-detectors --source ma_ocpf --year 2026
 
-### 3. Live MA OCPF Ingestion, Detectors & Reconciliation
-```bash
-# Verified Tier: download & ingest full 2026 MA OCPF bulk archives + API amendment backfill
-.venv/bin/python -m odp.cli ingest-ma --year 2026 --backfill-amendments 25
+# Texas Ethics Commission (Verified Tier + detectors)
+.venv/bin/python -m odp.cli ingest --source tx_tec --year 2026 --backfill-amendments 0 --limit-reports 2000
+.venv/bin/python -m odp.cli run-detectors --source tx_tec --year 2026
 
-# Fast Tier: poll api.ocpf.us/reports/log for latest filings ("line-item verification pending")
-.venv/bin/python -m odp.cli poll-ma-fast --limit 200
-
-# Run detectors (missing/late filers with 24h export-lag grace, new committees, targeted IEs)
-.venv/bin/python -m odp.cli run-detectors --year 2026
-
-# Generate dry-run neutral HTML or plain-text digest preview (no outbound email sent)
+# Dry-run neutral digest preview & cross-state reconciliation audit (exits non-zero if our_bug_count > 0)
 .venv/bin/python -m odp.cli preview-digest --format text --limit 20
-
-# Verify cover-sheet reconciliation invariants (exits non-zero if our_bug_count > 0)
 .venv/bin/python -m odp.cli verify-reconciliation
 ```
 
-### 4. Start the Next.js Portal
+### 4. Start or Verify the Next.js Portal
 ```bash
 cd web
 npm install
-npx playwright install chromium-headless-shell   # one-time setup for strictly headless E2E
-npm run dev                                    # dev server at http://127.0.0.1:3100
-```
-For production mode:
-```bash
-cd web
-npm run build && npm run start
-```
+npx playwright install chromium-headless-shell   # strictly headless E2E binary
+npm run dev                                      # local dev at http://127.0.0.1:3100
 
-### 5. Run Full End-to-End Verification
-`scripts/verify_all.sh` starts Postgres 18, runs idempotent migrations, executes the full `pytest` suite, enforces `our_bug_count == 0` via `verify-reconciliation`, runs `tsc --noEmit` + `next build`, and runs strictly headless Playwright E2E + WCAG checks:
-```bash
-./scripts/verify_all.sh
+# Run strictly headless Playwright E2E against live production:
+PLAYWRIGHT_BASE_URL=https://open-disclosure-portal.vercel.app PLAYWRIGHT_SKIP_WEBSERVER=1 npx playwright test
 ```
 
 ---
 
-## Real MA OCPF 2026 Live Ingestion & Verification Results
+## Live Demo Walkthroughs
 
-Verified against live Massachusetts OCPF 2026 bulk datasets (`ocpf-2026-reports.zip`, `ocpf-filers.zip`, `independent-spending-report-data.zip`) and `api.ocpf.us` backfill:
+### A. Newsroom / Data Desk Walkthrough (Live on `https://open-disclosure-portal.vercel.app`)
 
-- **Ingested Live Database Footprint (`open_disclosure_portal`):**
-  - `10,335` committees
-  - `42,114` active published report versions (`42,140` total versions including preserved superseded originals such as `1048407`)
-  - `553,633` normalized itemized lines (`reported_lines`)
-  - `1,011` targeted independent expenditures, `6,137` expected filing calendar records, `20` newly organized committees (30-day window), and `3,306` deduplicated dry-run digest alerts
-- **Reconciliation Breakdown (`.venv/bin/python -m odp.cli verify-reconciliation`, auditing all `42,140` published versions — active + superseded):**
-  - `total_active_versions`: **`42,114`**
-  - `total_published_versions`: **`42,140`**
-  - `our_bug_count`: **`0`** (`our_bug_version_ids: []`)
-  - By status: `matched`: `39,928` | `classified_gap`: `2,125` | `pending_verification` (Fast Tier): `86` | `quarantined`: `1` (upstream OCPF export contradiction `1049677`)
-  - By gap class: `none`: `39,928` | `unitemized`: `1,198` | `out_of_scope_schedule`: `927` | `none_null` (Fast Tier + quarantined): `87`
-- **Automated Test Suites (`./scripts/verify_all.sh`):**
-  - **`pytest -v`:** **`33 passed in 12.86s`** (including `tests/test_challenger_regressions.py` and the 3 new regression tests alongside notice-to-periodic coverage, unitemized/out-of-scope/`filer_arithmetic` classification, sub-cent `DECIMAL(19,4)` tolerance, `unresolved` lineage withholding, per-file/per-filing quarantine, alert deduplication, `as_of` & rollback-safe statutory suppressions, immutable `tombstone_audit_log`, `odp_portal_ro` role isolation, and live 2026 bulk verification).
-  - **Playwright E2E (`chromium-headless`, strictly `headless: true`):** **`6 passed in 15.0s`** (verifying `/api/health`, `/` StatusBar & search, `/committees/[id]` cover-sheet summary + watchlist toggle + CSV export + `?as_of=`, `/filings/[id]/diff` cover delta & heuristic pairing labels, `/watchlist`, `/digests`, `/about/disclosure`, `/corrections`, zero residential street addresses, and WCAG 2.1 AA landmarks/headings/captions/mobile overflow).
-
----
-
-## Demo Walkthroughs
-
-### A. Newsroom / Data Desk Walkthrough
-
-1. **Global Search & Freshness Bar (`/`):**
-   - Open `http://127.0.0.1:3100/`.
-   - Inspect the `StatusBar` showing `source_data_through_at`, `last_fetched_at`, `verified_at`, and active quarantine count.
-   - Search `"Hanover"` (powered by Postgres `pg_trgm` + full-text `tsvector` over allowlisted columns only) to inspect matching committees, filings, and allowlisted participants.
-2. **Cover-Sheet-First Committee Profile & Watchlist (`/committees/ma_ocpf:filer:76219`):**
-   - Click **Hanover REPTC** (`CPF #76219`).
-   - Review the **Cover-Sheet Summary** (`Raised`, `Spent`, `Cash on Hand`, `Loans`, `Debts / Liabilities`)—every figure labeled *"as reported by the filer"* alongside its reconciliation badge and direct **Official OCPF Committee Record** link.
-   - Click **Watch Committee** (`aria-pressed` toggle backed by `/api/watchlist`).
-   - Optionally enter an ISO timestamp in **Point-in-time query (`?as_of=`)** to inspect historical state via `v_reports_as_of` / `v_lines_as_of`.
-3. **Missing/Late Filers, New Committees & Targeted IEs (`/watchlist`):**
-   - Navigate to **Watchlist & Trackers** (`/watchlist`).
-   - Inspect **Watched Committees**, **Missing & Late Expected Filings** (evaluated against official deadlines with a **24-hour export-lag grace window** before flagging `missing_overdue`), **New Committee Registrations** (past 30 days), and **Targeted Independent Expenditures** (explicit `[SUPPORT]` / `[OPPOSE]` position badges).
-4. **Amendment Diff (`1048407 -> 1056204` at `/filings/ma_ocpf:report:1056204/diff`):**
-   - Open the **Amendment Diff** view for `Hanover REPTC` filing `#1056204` (amending `#1048407`, which OCPF's bulk `reports.txt` omits but our API backfill preserved).
-   - Inspect the **Authoritative Cover-Sheet Summary** delta (**Spent `-$100.00`**, **Ending Cash `+$100.00`**), filer amendment reason (`"Check #194 to Oliver campaign was returned undeliverable by USPS"`), deterministic `row_fingerprint` comparison showing `11` unchanged lines (`Item_ID`s regenerated by OCPF) and `1` removed expenditure (`Oliver Committee $100.00`), plus heuristic pairing badges where applicable.
-5. **Dry-Run Neutral Digest Preview (`/digests`):**
-   - Navigate to **Digests** (`/digests`) to inspect deduplicated alerts (`UNIQUE (agency_filing_id, agency_amendment_id, content_hash)`), toggle between **HTML Preview** and **Plain-Text Preview**, and confirm neutral *"as reported by the filer"* phrasing with direct OCPF source links.
-6. **Allowlisted CSV Export (`/api/export`):**
-   - Click **Export Allowlisted CSV** on any committee profile or diff page.
-   - Confirm the downloaded CSV contains `city,state,zip_code` (never `raw_street_address`) and sanitizes spreadsheet formula prefixes (`=`, `+`, `-`, `@`, `\t`, `\r`).
+1. **Multi-State Feed, Status Bar & Global Search (`/`):**
+   - Inspect the `StatusBar` displaying independent freshness watermarks (`source_data_through_at`, `last_fetched_at`, `verified_at`, active quarantine counts) for both **MA · OCPF** and **TX · TEC**.
+   - Switch tabs between **All States**, **Massachusetts (OCPF)** (`/?source=ma_ocpf`), and **Texas (TEC)** (`/?source=tx_tec`), or run GIN-indexed full-text/trigram search (`"Hanover"`, `"Patrick"`, etc.) over allowlisted columns only.
+2. **Cover-Sheet-First Committee Profiles (`/committees/[id]`):**
+   - **Massachusetts:** [Hanover REPTC](https://open-disclosure-portal.vercel.app/committees/ma_ocpf%3Afiler%3A76219) (`CPF #76219`)
+   - **Texas:** [Texans for Dan Patrick](https://open-disclosure-portal.vercel.app/committees/tx_tec%3Afiler%3A00064090) (`TEC Filer #00064090`)
+   - Inspect cover-sheet totals labeled *"as reported by the filer"*, reconciliation badge, watchlist toggle (`aria-pressed`), direct official agency link, allowlisted CSV export, and historical `?as_of=` point-in-time query.
+3. **Bitemporal Amendment Diffs (`/filings/[id]/diff`):**
+   - **Massachusetts (`1048407 -> 1056204`):** [Hanover REPTC Amendment Diff](https://open-disclosure-portal.vercel.app/filings/ma_ocpf%3Areport%3A1056204/diff) — API-backfilled original vs. replacement (`Spent -$100.00`, `Ending Cash +$100.00`, `row_fingerprint` comparison across regenerated `Item_ID`s).
+   - **Texas (`101055635 -> 101064425`):** [Texans for Dan Patrick Amendment Diff](https://open-disclosure-portal.vercel.app/filings/tx_tec%3Areport%3A101064425/diff) — chronological `infoOnlyFlag = 'Y' -> 'N'` correction diff.
+   - **Texas Filer Arithmetic Correction (`101070390 -> 101073060`):** [Richard E. Pena Raymond Diff](https://open-disclosure-portal.vercel.app/filings/tx_tec%3Areport%3A101073060/diff) — next-day correction affidavit reducing cover spent by `-$2,979.68` to match itemized + unitemized lines.
+4. **Watchlist, Missing/Late Filers, New Committees & Targeted IEs (`/watchlist`):**
+   - Filter across MA and TX to inspect watched committees, official deadline tracking with 24-hour export-lag grace window, newly organized committees (30-day window), and `6,053` targeted independent expenditures with explicit `[SUPPORT]` / `[OPPOSE]` badges.
+5. **Dry-Run Neutral Digests (`/digests`) & Allowlisted CSV Export (`/api/export`):**
+   - Toggle HTML and plain-text dry-run alert previews deduplicated on `(agency_filing_id, agency_amendment_id, content_hash)`, and download RFC-4180 formula-sanitized CSVs containing `city,state,zip_code` only.
 
 ### B. State Agency Walkthrough
 
-1. **Swappable Ingestion Boundary (`adapters/base.py`):**
-   - Review `StateAdapter` in `adapters/base.py` and the MA pilot implementation in `adapters/ma_ocpf/`. Replacing HTTP/ZIP polling with an agency's internal native stream—or onboarding State #2 (`adapters/ny_nysboe/`)—requires implementing only `StateAdapter` without changing the Postgres schema, views, or Next.js portal.
-2. **Cover-Sheet-First Reconciliation & Notice Coverage Rule (`src/odp/reconciliation.py`):**
-   - Verify `.venv/bin/python -m odp.cli verify-reconciliation` reports `our_bug_count = 0` across all `42,140` published versions (`42,114` active + superseded originals).
-   - Fast-tier notices (`is_fast_notice = TRUE`) are never fuzzy-merged into periodic totals; they are linked explicitly via `covered_by_report_id` once a verified periodic report covers their date range.
-3. **`unresolved` Lineage Withholding:**
-   - When overlapping non-notice filings lack a clear replacement pointer, `version_status = 'unresolved'` causes Layer 4 views (`v_current_reports`, `v_reports_as_of`, `v_committee_profiles`) to mask combined totals to `NULL` (`totals_withheld = TRUE`) and suppress outbound reporter emails while still linking both official agency filings.
-4. **Per-File / Per-Filing Quarantine (`quarantined_items`):**
-   - Fail-closed header validation (`adapters/ma_ocpf/schemas.py`) isolates a broken schedule or malformed filing in `quarantined_items`, surfacing a `StatusBar` quarantine banner while keeping unaffected schedules live.
-5. **Statutory Suppression Surviving `as_of` & Rollback (`src/odp/suppression.py`):**
-   - Trigger a statutory redaction via CLI:
-     ```bash
-     .venv/bin/python -m odp.cli add-suppression \
-       --target-type participant_mention \
-       --target-id "jane doe|boston|MA|02108" \
-       --reason-code acp_address_confidentiality \
-       --statutory-basis "MGL c. 9A" \
-       --created-by agency_compliance_officer
-     ```
-   - Verify the record disappears from both current views and `?as_of=` historical queries, remains suppressed even after `.venv/bin/python -m odp.cli rollback-release --release-id <id> --reason "..."`, and records an immutable row in `tombstone_audit_log`.
-6. **WCAG 2.1 AA, Neutrality & Public Corrections Log (`/about/disclosure`, `/corrections`):**
-   - Inspect `/about/disclosure` (operator, 60-day sunset plan, neutrality policy, coverage exclusions) and `/corrections` (24-hour correction SLA and public retraction log).
+1. **Proven Swappable Ingestion Boundary (`adapters/base.py`):** Compare `adapters/ma_ocpf/` and `adapters/tx_tec/` — two fundamentally different state agencies running side-by-side on the exact same bitemporal Postgres schema, reconciliation engine, and portal UI.
+2. **Cover-Sheet Reconciliation & Notice Coverage Rule (`src/odp/reconciliation.py`):** `verify-reconciliation` enforces `our_bug_count = 0` in CI and every scheduled ingestion run (`set -euo pipefail`); fast-tier notices link via `covered_by_report_id` without fuzzy row deduplication.
+3. **`unresolved` Lineage Withholding & Per-Filing Quarantine:** Live examples visible in production (`17` overlapping TX period reports withheld with `totals_withheld = TRUE`; `1` MA upstream contradiction `1049677` isolated in `quarantined_items`).
+4. **Statutory Suppression Surviving `as_of` & Rollback (`src/odp/suppression.py`):** Redactions via `odp.cli add-suppression` immediately filter both current and `?as_of=` views, survive `odp.cli rollback-release`, and record immutable entries in `tombstone_audit_log`.
+5. **WCAG 2.1 AA, Neutrality & Corrections SLA (`/about/disclosure`, `/corrections`):** Public operator/funding/sunset disclosures, multi-state coverage exclusions, and 24-hour correction policy.
 
 ---
 
 ## Documentation & Spike Deliverables
 
-- **[`docs/spike-decision-sheet.md`](docs/spike-decision-sheet.md)** — Live-probed 7-criterion MA OCPF vs. NY NYSBOE comparison, full 2026 scope decision, and structured sign-off placeholders (multi-day cadence, legal counsel, newsroom partners).
-- **[`docs/spike-benchmark-notes.md`](docs/spike-benchmark-notes.md)** — Live endpoint probes, TSV/CSV inventories (including NY v1.0.0.32 Nov 19, 2026 headers), `1048407 -> 1056204` reconciliation walkthrough, 2026 bulk accounting rules, and 3-tool benchmark rubric.
+- **[`docs/spike-decision-sheet.md`](docs/spike-decision-sheet.md)** — Live-probed 7-criterion MA OCPF vs. NY NYSBOE comparison, full 2026 scope decision, and structured pre-launch sign-off placeholders.
+- **[`docs/spike-benchmark-notes.md`](docs/spike-benchmark-notes.md)** — Live endpoint probes, TSV/CSV inventories (including NY v1.0.0.32 Nov 19, 2026 headers), `1048407 -> 1056204` reconciliation walkthrough, and 3-tool benchmark rubric.
+- **[`docs/tx-tec-adapter-notes.md`](docs/tx-tec-adapter-notes.md)** — State #2 live integration notes for Texas Ethics Commission (`tx_tec`), 5 statutory accounting rules, and full 18,764-filing / 4.48M-line `our_bug = 0` reconciliation audit.
 - **[`docs/architecture.md`](docs/architecture.md)** — Swappable `StateAdapter` boundary, 4-layer bitemporal Postgres schema, and `odp_portal_ro` isolation guarantees.
 - **[`docs/privacy-allowlist.md`](docs/privacy-allowlist.md)** — Field allowlist contract, zero-street-address enforcement, and statutory suppression / immutable tombstone policy.
