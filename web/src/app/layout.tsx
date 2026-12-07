@@ -3,9 +3,9 @@ import "./globals.css";
 import { SiteShell } from "@/components/SiteShell";
 
 export const metadata: Metadata = {
-  title: "Open Disclosure Portal v3.0 — Multi-State Public Reference (MA & TX)",
+  title: "Open Disclosure Portal v3.0 — Multi-State Public Reference (MA, TX, WA, CA)",
   description:
-    "Neutral multi-state public campaign finance disclosure portal and newsroom filing tracker backed by official Massachusetts OCPF and Texas Ethics Commission filings.",
+    "Neutral multi-state public campaign finance disclosure portal and newsroom filing tracker backed by official Massachusetts OCPF, Texas TEC, Washington PDC, and California SOS CAL-ACCESS filings.",
 };
 
 export default function RootLayout({

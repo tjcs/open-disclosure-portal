@@ -16,7 +16,7 @@ export function SiteShell({ children }: { children: ReactNode }) {
             </Link>
             <span className="brand-subtitle">
               Multi-State Reference Public Disclosure Portal &amp; Newsroom Filing
-              Tracker (MA &middot; TX)
+              Tracker (MA &middot; TX &middot; WA &middot; CA)
             </span>
           </div>
 
@@ -55,14 +55,30 @@ export function SiteShell({ children }: { children: ReactNode }) {
               rel="noopener noreferrer"
             >
               Massachusetts OCPF
-            </a>{" "}
-            and the{" "}
+            </a>
+            ,{" "}
             <a
               href="https://www.ethics.texas.gov/data-reports/campaign-finance/search/"
               target="_blank"
               rel="noopener noreferrer"
             >
               Texas Ethics Commission
+            </a>
+            ,{" "}
+            <a
+              href="https://www.pdc.wa.gov/political-disclosure-reporting-data/browse-search-data"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Washington PDC
+            </a>
+            , and{" "}
+            <a
+              href="https://cal-access.sos.ca.gov/Campaign/"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              California SOS CAL-ACCESS
             </a>
             .
           </div>

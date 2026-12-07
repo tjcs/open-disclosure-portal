@@ -233,11 +233,11 @@ test.describe("Open Disclosure Portal — Strictly Headless E2E & WCAG 2.1 AA", 
     }
   });
 
-  test("multi-state jurisdiction filter tabs work across MA and TX", async ({
+  test("multi-state jurisdiction filter tabs work across MA, TX, WA, and CA", async ({
     page,
     request,
   }) => {
-    for (const src of ["ma_ocpf", "tx_tec"]) {
+    for (const src of ["ma_ocpf", "tx_tec", "wa_pdc", "ca_calaccess"]) {
       const res = await page.goto(`/?source=${src}`);
       expect(res?.status()).toBe(200);
       await assertWcagBaseline(page);

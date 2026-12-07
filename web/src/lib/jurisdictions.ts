@@ -33,14 +33,43 @@ export const JURISDICTIONS: Record<string, JurisdictionMeta> = {
     profileLinkLabel: "TEC Search",
     filingLinkLabel: "Official TEC Portal",
   },
+  wa_pdc: {
+    sourceSystem: "wa_pdc",
+    stateCode: "WA",
+    stateName: "Washington",
+    agencyShort: "PDC",
+    agencyFull: "Washington Public Disclosure Commission",
+    filerIdPrefix: "PDC Committee #",
+    officialHomeUrl: "https://www.pdc.wa.gov/political-disclosure-reporting-data/browse-search-data",
+    profileLinkLabel: "PDC Profile",
+    filingLinkLabel: "Official PDC Filing",
+  },
+  ca_calaccess: {
+    sourceSystem: "ca_calaccess",
+    stateCode: "CA",
+    stateName: "California",
+    agencyShort: "CAL-ACCESS",
+    agencyFull: "California Secretary of State (CAL-ACCESS)",
+    filerIdPrefix: "CA Filer #",
+    officialHomeUrl: "https://cal-access.sos.ca.gov/Campaign/",
+    profileLinkLabel: "CAL-ACCESS Profile",
+    filingLinkLabel: "Official CAL-ACCESS Filing",
+  },
 };
 
-export const SUPPORTED_SOURCES = ["ma_ocpf", "tx_tec"] as const;
+export const SUPPORTED_SOURCES = [
+  "ma_ocpf",
+  "tx_tec",
+  "wa_pdc",
+  "ca_calaccess",
+] as const;
 
 export function normalizeSourceParam(raw?: string | null): string {
   const cleaned = (raw ?? "").trim().toLowerCase();
   if (cleaned === "ma_ocpf" || cleaned === "ma") return "ma_ocpf";
   if (cleaned === "tx_tec" || cleaned === "tx") return "tx_tec";
+  if (cleaned === "wa_pdc" || cleaned === "wa") return "wa_pdc";
+  if (cleaned === "ca_calaccess" || cleaned === "ca") return "ca_calaccess";
   return "";
 }
 

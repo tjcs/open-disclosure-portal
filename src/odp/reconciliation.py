@@ -129,6 +129,25 @@ def apply_line_classification_rules(
             ):
                 is_excluded = True
 
+        # Washington PDC Socrata schedule accounting rules:
+        # - Form C-6 identified entity target splits (ie_direct / C6.3) are subitems of C6.2 expenditures
+        # - Schedule L.2/C.1/C.2/C.3 loan-repayment/correction offset rows and C6.5 funding sources sit outside
+        #   current-period Line 2/3/11/12/C6 expenditure cover totals
+        if eff_source == "wa_pdc":
+            if line.schedule == "ie_direct":
+                is_subitem = True
+                is_excluded = True
+            if line.tx_code in ("L.2", "C.1", "C.2", "C.3", "C6.5"):
+                is_excluded = True
+
+        # California SOS CAL-ACCESS schedule accounting rules:
+        # - Schedule D (support/oppose detail) and Schedule G (agent/subvendor payments) are subitems of Schedule E
+        # - Form 496 (tx_code='F496') lines are standalone 24-hr IE lines that reconcile directly to cover spent_cents
+        if eff_source == "ca_calaccess":
+            if line.tx_code in ("D", "G"):
+                is_subitem = True
+                is_excluded = True
+
         if is_subitem != line.is_subitem or is_excluded != line.is_excluded_from_cover:
             normalized.append(
                 line.model_copy(
@@ -280,10 +299,25 @@ def _classify_side(
     delta_after_unitemized = cover_total_cents - (effective_itemized_sum + effective_unitemized)
     paper_keyed_only = "paper_keyed_only" in excluded_schedules
     caucus_member_dues = side == "raised" and "caucus_member_dues" in excluded_schedules
+    wa_superseded_no_lines = "wa_superseded_lines_omitted_by_socrata" in excluded_schedules
+    wa_c3_cash_deposits = side == "raised" and "wa_c3_cash_deposits" in excluded_schedules
+    wa_credit_expenditures = side == "spent" and "wa_credit_expenditures" in excluded_schedules
+    wa_debt_payments = side == "spent" and "wa_debt_payments_omitted_by_socrata" in excluded_schedules
+    wa_c6_excluded = side == "spent" and (
+        "wa_c6_no_itemized_export" in excluded_schedules
+        or "wa_c6_multi_period_summary" in excluded_schedules
+    )
+    ca_federal_pac_lump = "ca_federal_pac_lump_sum" in excluded_schedules
     if (
         has_quarantined_schedule
         or paper_keyed_only
         or caucus_member_dues
+        or wa_superseded_no_lines
+        or wa_c3_cash_deposits
+        or wa_credit_expenditures
+        or wa_debt_payments
+        or wa_c6_excluded
+        or ca_federal_pac_lump
         or (delta_after_unitemized != 0 and delta_after_unitemized in possible_excluded_offsets)
         or (raw_gap != 0 and raw_gap in possible_excluded_offsets)
         or (
@@ -300,6 +334,35 @@ def _classify_side(
             excl_reason = (
                 f"{side}: legislative caucus Schedule AL itemizes non-caucus contributions only; "
                 "caucus-member dues are excluded from itemized schedule export"
+            )
+        elif wa_superseded_no_lines:
+            excl_reason = (
+                f"{side}: superseded WA PDC report; Socrata omits historical itemized lines "
+                "while preserving official original cover-sheet totals"
+            )
+        elif wa_c3_cash_deposits:
+            excl_reason = (
+                f"{side}: WA C-4 cash receipts (Line 2) are itemized on separate Form C-3 deposit notices "
+                "(linked via covered_by_report_id); C-4 in-kind receipts (Schedule B.1) verified exact"
+            )
+        elif wa_credit_expenditures:
+            excl_reason = (
+                f"{side}: WA C-4 credit expenditures (Line 11.1) exported in tijg-9zyp exactly explain "
+                "offset against Line 13 cash+in-kind total"
+            )
+        elif wa_debt_payments:
+            excl_reason = (
+                f"{side}: WA C-4 Schedule B debt payments (D-PYMT) are included in Line 11 cash_expenditures "
+                "but intentionally omitted from Socrata tijg-9zyp to avoid double-counting Schedule B debt"
+            )
+        elif wa_c6_excluded:
+            excl_reason = (
+                f"{side}: WA Form C-6 independent expenditure summary differs from single-period C6.2 lines"
+            )
+        elif ca_federal_pac_lump:
+            excl_reason = (
+                f"{side}: California Reg 18421.8 federal PAC lump-sum filing reports non-CA totals on "
+                "Line 2 while itemizing California-specific transactions"
             )
         else:
             excl_reason = f"{side}: delta explained by excluded/sub-item/out-of-scope schedule lines"

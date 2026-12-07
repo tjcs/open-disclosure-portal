@@ -20,11 +20,11 @@ export function SearchBar({
           type="search"
           className="input"
           defaultValue={initialQuery}
-          placeholder="e.g., Hanover REPTC, Austin, candidate name, or filing ID"
+          placeholder="e.g., Boston, Austin, Seattle, Sacramento, candidate, or filing ID"
           autoComplete="off"
         />
       </div>
-      <div className="field-group" style={{ flex: "0 1 220px" }}>
+      <div className="field-group" style={{ flex: "0 1 240px" }}>
         <label htmlFor="global-source-select">Jurisdiction</label>
         <select
           id="global-source-select"
@@ -32,9 +32,11 @@ export function SearchBar({
           className="select"
           defaultValue={initialSource}
         >
-          <option value="">All States (MA &amp; TX)</option>
+          <option value="">All States (MA, TX, WA, CA)</option>
           <option value="ma_ocpf">Massachusetts (OCPF)</option>
           <option value="tx_tec">Texas (TEC)</option>
+          <option value="wa_pdc">Washington (PDC)</option>
+          <option value="ca_calaccess">California (CAL-ACCESS)</option>
         </select>
       </div>
       <button type="submit" className="btn btn-primary">

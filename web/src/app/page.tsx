@@ -123,7 +123,7 @@ export default async function HomePage({
   }
 
   // Balanced multi-state feed: when viewing All States with >1 active jurisdiction,
-  // take up to 25 latest filings per state and sort chronologically so both MA and TX appear cleanly.
+  // take an even slice per active state and sort chronologically so all active states appear cleanly.
   let feedRows: ReportRow[] = [];
   if (selectedSource) {
     const feedRes = await query<ReportRow>(
@@ -136,6 +136,7 @@ export default async function HomePage({
     );
     feedRows = feedRes.rows;
   } else if (statuses.length > 1) {
+    const perLimit = Math.max(15, Math.ceil(60 / statuses.length));
     const perState = await Promise.all(
       statuses.map((st) =>
         query<ReportRow>(
@@ -143,8 +144,8 @@ export default async function HomePage({
            FROM v_current_reports
            WHERE source_system = $1
            ORDER BY agency_filed_at DESC NULLS LAST, first_seen_at DESC
-           LIMIT 25`,
-          [st.source_system]
+           LIMIT $2`,
+          [st.source_system, perLimit]
         )
       )
     );
@@ -155,7 +156,7 @@ export default async function HomePage({
         const tb = b.agency_filed_at ? new Date(b.agency_filed_at).getTime() : 0;
         return tb - ta;
       })
-      .slice(0, 50);
+      .slice(0, 60);
   } else {
     const feedRes = await query<ReportRow>(
       `SELECT ${FEED_SELECT_COLS}

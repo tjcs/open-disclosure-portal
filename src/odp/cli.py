@@ -29,7 +29,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_ingest = sub.add_parser(
         "ingest-ma",
         aliases=["ingest"],
-        help="Run Verified Tier bulk ingestion for a jurisdiction adapter (ma_ocpf, tx_tec).",
+        help="Run Verified Tier bulk ingestion for a jurisdiction adapter (ma_ocpf, tx_tec, wa_pdc, ca_calaccess).",
     )
     p_ingest.add_argument("--source", default="ma_ocpf")
     p_ingest.add_argument("--year", type=int, default=2026)
@@ -40,7 +40,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_fast = sub.add_parser(
         "poll-ma-fast",
         aliases=["poll-fast"],
-        help="Run Fast Tier recent-filings poll for a jurisdiction adapter (ma_ocpf, tx_tec).",
+        help="Run Fast Tier recent-filings poll for a jurisdiction adapter (ma_ocpf, tx_tec, wa_pdc, ca_calaccess).",
     )
     p_fast.add_argument("--source", default="ma_ocpf")
     p_fast.add_argument("--limit", type=int, default=200)

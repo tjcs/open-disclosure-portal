@@ -28,6 +28,8 @@ _ADAPTER_REGISTRY: dict[str, AdapterFactory] = {}
 _BUILTIN_MODULE_MAP: dict[str, tuple[str, str]] = {
     "ma_ocpf": ("adapters.ma_ocpf", "MaOcpfAdapter"),
     "tx_tec": ("adapters.tx_tec", "TxTecAdapter"),
+    "wa_pdc": ("adapters.wa_pdc", "WaPdcAdapter"),
+    "ca_calaccess": ("adapters.ca_calaccess", "CaCalAccessAdapter"),
 }
 
 

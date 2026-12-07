@@ -1191,6 +1191,14 @@ def ingest_verified_from_adapter(
     dest_dir = data_dir / adapter.source_system / str(cycle_year)
     dest_dir.mkdir(parents=True, exist_ok=True)
 
+    if (
+        limit_reports is not None
+        and limit_reports > 0
+        and hasattr(adapter, "max_reports")
+        and getattr(adapter, "max_reports") is None
+    ):
+        setattr(adapter, "max_reports", limit_reports)
+
     for archive in manifest.archives:
         dl = adapter.download_bulk_archive(archive, dest_dir)
         for role, fpath in dl.extracted_files.items():
@@ -1211,13 +1219,6 @@ def ingest_verified_from_adapter(
             reason = "; ".join(validation.errors) or f"Schema validation failed for {role}"
             quarantined_files.append((role, validation.schedule, reason))
 
-    if (
-        limit_reports is not None
-        and limit_reports > 0
-        and hasattr(adapter, "max_reports")
-        and getattr(adapter, "max_reports") is None
-    ):
-        setattr(adapter, "max_reports", limit_reports)
     parsed_batch = adapter.parse_reports_and_lines(valid_paths, batch_id)
     parsed_batch.file_hashes.update(file_hashes)
     parsed_batch.raw_archive_uris.update(raw_uris)

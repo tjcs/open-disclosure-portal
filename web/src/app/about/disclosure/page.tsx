@@ -83,9 +83,10 @@ export default async function DisclosureAboutPage() {
           <li>
             <strong>Notice Coverage Rule:</strong> Fast-tier notices (MA
             deposit/late notices; TX Special Session and Daily Pre-Election
-            telegram notices) are linked to covering periodic filings via{" "}
-            <code>covered_by_report_id</code> and are never merged into periodic
-            totals using fuzzy row matching.
+            telegram notices; WA Form C-3 bank deposit notices; CA Form 497
+            24-hour contribution notices) are linked to covering periodic filings
+            via <code>covered_by_report_id</code> and are never merged into
+            periodic totals using fuzzy row matching.
           </li>
           <li>
             <strong>Unresolved Amendment Lineage:</strong> When conflicting or
@@ -108,6 +109,28 @@ export default async function DisclosureAboutPage() {
             non-political expenditures, F3 investments, loans, and{" "}
             <code>cand.csv</code> DCE beneficiary rows are excluded from
             political expenditure sums so totals are never double-counted.
+          </li>
+          <li>
+            <strong>Washington PDC Coverage Exclusions:</strong> Mini-reporting
+            committees (raising/spending &le; $7,000 under RCW 42.17A.205),
+            out-of-state Form C-5 filers, and federal FEC committees are outside
+            the C-3/C-4/C-6 datasets. Form C-4 cash receipts are itemized on
+            separate Form C-3 deposit notices (linked via{" "}
+            <code>covered_by_report_id</code>); Socrata omits Schedule B debt
+            payment rows (<code>D-PYMT</code>) from <code>tijg-9zyp</code> and
+            omits line items on superseded versions while preserving exact
+            original cover totals. Form C-6.3 targeted-entity rows are marked as
+            subitems so expenditure totals are never double-counted.
+          </li>
+          <li>
+            <strong>California SOS CAL-ACCESS Coverage Exclusions:</strong>{" "}
+            Daily <code>dbwebexport.zip</code> exports cover state electronic
+            filers crossing the $25,000 threshold (Cal. Gov. Code &sect; 84605);
+            local municipal/county ethics systems and federal FEC committees are
+            excluded. Form 460 Schedule D (candidate/measure support/oppose),
+            Schedule G (subvendor payments), and <code>MEMO_CODE=&apos;X&apos;</code>{" "}
+            entries are excluded from cover sums to prevent double counting while
+            preserving Schedule D and Form 496 24-hour independent expenditures.
           </li>
         </ul>
         <p className="small" style={{ marginBottom: 0 }}>
