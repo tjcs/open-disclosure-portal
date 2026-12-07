@@ -58,7 +58,17 @@ export async function GET(req: NextRequest) {
       queryParams
     ),
     query<ReportRow>(
-      `SELECT
+      `WITH matched_comms AS (
+         SELECT committee_ns_id
+         FROM v_committee_profiles
+         WHERE (
+              search_tsv @@ plainto_tsquery('english', $1)
+           OR name ILIKE $2 ESCAPE '\\'
+         )
+         ${sourceClause}
+         LIMIT 80
+       )
+       SELECT
          version_id, logical_report_id, source_system, committee_ns_id,
          committee_name, committee_type, office_sought, city, state, zip_code,
          report_family, agency_report_type_desc, filing_year,
@@ -71,8 +81,7 @@ export async function GET(req: NextRequest) {
        WHERE (
             agency_filing_id = $1
          OR version_id = $1
-         OR committee_name ILIKE $2 ESCAPE '\\'
-         OR coalesce(agency_report_type_desc, '') ILIKE $2 ESCAPE '\\'
+         OR committee_ns_id IN (SELECT committee_ns_id FROM matched_comms)
        )
        ${sourceClause}
        ORDER BY agency_filed_at DESC NULLS LAST, first_seen_at DESC
@@ -80,22 +89,24 @@ export async function GET(req: NextRequest) {
       queryParams
     ),
     query<AllowlistedLineRow & { committee_name?: string }>(
-      `SELECT
-         line_id, version_id, logical_report_id, committee_ns_id,
-         agency_filing_id, agency_item_id, schedule, tx_code, tx_code_desc,
-         tx_date, amount_cents, direction, is_subitem, participant_role,
-         entity_kind, participant_name, targeted_candidate_name, is_supported,
-         reported_employer, reported_occupation, city, state, zip_code,
-         purpose_description, tender_type, row_fingerprint, source_system
-       FROM v_allowlisted_lines
-       WHERE (
-            search_tsv @@ plainto_tsquery('english', $1)
-         OR participant_name ILIKE $2 ESCAPE '\\'
+      `WITH hits AS (
+         SELECT
+           line_id, version_id, logical_report_id, committee_ns_id,
+           agency_filing_id, agency_item_id, schedule, tx_code, tx_code_desc,
+           tx_date, amount_cents, direction, is_subitem, participant_role,
+           entity_kind, participant_name, targeted_candidate_name, is_supported,
+           reported_employer, reported_occupation, city, state, zip_code,
+           purpose_description, tender_type, row_fingerprint, source_system
+         FROM v_allowlisted_lines
+         WHERE search_tsv @@ plainto_tsquery('english', $1)
+         ${source ? "AND source_system = $3" : ""}
+         LIMIT 250
        )
-       ${sourceClause}
+       SELECT *
+       FROM hits
        ORDER BY tx_date DESC NULLS LAST, amount_cents DESC
-       LIMIT $3`,
-      queryParams
+       LIMIT $2`,
+      source ? [q, limit, source] : [q, limit]
     ),
   ]);
 

@@ -98,8 +98,7 @@ export default async function CommitteeProfilePage({
              reconciliation_gap_cents, reconciliation_gap_class,
              reconciliation_notes, excluded_schedules, totals_withheld,
              withheld_reason, official_url
-           FROM v_reports_as_of($1::timestamptz)
-           WHERE committee_ns_id = $2
+           FROM v_reports_as_of_committee($1::timestamptz, $2)
            ORDER BY period_end DESC NULLS LAST, agency_filed_at DESC NULLS LAST, first_seen_at DESC`,
           [asOfIso, committeeNsId]
         )
@@ -148,8 +147,7 @@ export default async function CommitteeProfilePage({
              targeted_candidate_ns_id, targeted_candidate_name, is_supported,
              reported_employer, reported_occupation, city, state, zip_code,
              purpose_description, tender_type, row_fingerprint
-           FROM v_lines_as_of($1::timestamptz)
-           WHERE version_id = $2
+           FROM v_lines_as_of_version($1::timestamptz, $2)
            ORDER BY tx_date DESC NULLS LAST, line_id ASC
            LIMIT 500`,
           [asOfIso, activeReport.version_id]

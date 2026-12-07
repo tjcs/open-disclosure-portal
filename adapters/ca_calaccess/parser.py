@@ -78,7 +78,7 @@ def parse_ca_datetime(raw: str | None) -> datetime | None:
 def clean_str(raw: str | None) -> str | None:
     if not raw:
         return None
-    s = " ".join(raw.split()).strip()
+    s = " ".join(raw.replace("\x00", "").split()).strip()
     return s if s else None
 
 

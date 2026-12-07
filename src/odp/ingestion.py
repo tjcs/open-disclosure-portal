@@ -889,6 +889,13 @@ def _bulk_insert_source_evidence(
             cur.executemany(sql, vals[idx : idx + 1000])
 
 
+def _sanitize_copy_row(row: tuple[Any, ...]) -> tuple[Any, ...]:
+    """Strip PostgreSQL-illegal NUL (0x00) bytes from any text column before COPY."""
+    if not any(isinstance(v, str) and "\x00" in v for v in row):
+        return row
+    return tuple(v.replace("\x00", "") if isinstance(v, str) else v for v in row)
+
+
 def _copy_report_versions(
     conn: psycopg.Connection[Any],
     rows: list[tuple[Any, ...]],
@@ -915,7 +922,7 @@ def _copy_report_versions(
             """
         ) as cp:
             for row in rows:
-                cp.write_row(row)
+                cp.write_row(_sanitize_copy_row(row))
 
 
 def _copy_reported_lines_raw(
@@ -941,7 +948,7 @@ def _copy_reported_lines_raw(
             """
         ) as cp:
             for row in rows:
-                cp.write_row(row)
+                cp.write_row(_sanitize_copy_row(row))
 
 
 def ingest_parsed_batches_stream(

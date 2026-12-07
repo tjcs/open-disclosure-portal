@@ -1,8 +1,8 @@
 # Washington PDC (`wa_pdc`) & California SOS CAL-ACCESS (`ca_calaccess`) Adapter Notes
 
 **Live Public Portal:** **[https://disclosure.onconcourse.com](https://disclosure.onconcourse.com)**  
-**Audit Date:** December 6, 2026  
-**Reconciliation Invariant:** `our_bug_count = 0` across all **47,176** published versions across all **4** live states (`ma_ocpf`, `tx_tec`, `wa_pdc`, `ca_calaccess`).
+**Audit Date:** December 7, 2026  
+**Reconciliation Invariant:** `our_bug_count = 0` across all **193,501** published versions (100% full 2026 cycles) across all **5** live states (`ma_ocpf`, `tx_tec`, `wa_pdc`, `ca_calaccess`, `ny_nysboe`).
 
 ---
 
@@ -18,6 +18,8 @@ Washington PDC proves a **third distinct ingestion architecture** on top of `Sta
 | `contribs` | `kv7h-kjye` | Itemized Contributions (`C3` cash/small/loan receipts + `C4` Schedule `B.1` in-kind receipts) | `contributor_address` isolated to `raw_street_address` |
 | `expend` | `tijg-9zyp` | Itemized Expenditures (`A/GT50`, `A/LE50`, `B.1`, plus excluded `L.2`/`C.1`/`C.2`/`C.3` offsets) | `recipient_address` isolated to `raw_street_address` |
 | `ies` | `67cp-h962` | Form C-6 Independent Expenditures (`C6.2` vendor expenditures, `C6.3` targeted candidates/measures with `For`/`Against`, `C6.5` funding sources) | `vendor_address` / `sponsor_address` isolated to `raw_street_address`; `7qr9-q2c9` `"C6-"` prefix stripped when joining `67cp-h962` |
+| `loans` | `d2ig-r3q4` | Loans to Candidates and Political Committees (`L.1` Cash Loans Received merged into C-3 receipts) | `lenders_address` isolated to `raw_street_address` |
+| `userdata` | `my.pdc.wa.gov/public/service/reports/{id}/userdata` | Official version-specific JSON (`user_data`, `metadata.sums`, `version`, `categorylist`) preserving superseded C-3/C-4 line items & `D-PYMT`/`creditor_key` details (`<= 1 req/s`, disk-cached, permitted by `robots.txt` `/public/`) | `contacts[].address` isolated strictly to `raw_street_address` |
 
 ### Exact WA PDC Reconciliation Math (Verified `our_bug = 0`)
 1. **Form C-3 Bank Deposit Fast Notices (`is_fast_notice = TRUE`, `report_family = "deposit_notice"`):**
@@ -30,17 +32,20 @@ Washington PDC proves a **third distinct ingestion architecture** on top of `Sta
    - **Schedule L/C Offset Exclusions:** `origin IN ('L.2', 'C.1', 'C.2', 'C.3')` negative loan-repayment/correction rows are marked `is_excluded_from_cover = TRUE`.
    - **Exact Credit Expenditure Guard (`wa_credit_expenditures`):** Line 11.1 `credit_expenditures` exported as `A/GT50` rows in `tijg-9zyp` are classified ONLY when `spent_diff == -credit_expenditures` to the exact penny.
    - **Exact Debt Payment Guard (`wa_debt_payments_omitted_by_socrata`):** PDC intentionally omits Schedule B debt payment rows (`D-PYMT`) from `tijg-9zyp` to prevent double counting against debt table `3r6b-hsaa`. Deterministically detected with 100% precision/recall (`0` false positives across 250 audited C4s) because `gt50_count < (cash_expenditures.count + credit_expenditures.count)`.
-   - **Superseded History (`wa_superseded_lines_omitted_by_socrata`):** Socrata omits line items for superseded versions (`amended_by_report IS NOT NULL`) while `7qr9-q2c9` preserves exact original cover-sheet totals, enabling full cover-sheet amendment diffs (`amends_report` chains sorted chronologically by chain depth).
+   - **Superseded History & `userdata` Restoration:** Because `kv7h-kjye` and `tijg-9zyp` purge most line items once a report is amended, `WaPdcHttpClient.fetch_report_userdata()` fetches `https://my.pdc.wa.gov/public/service/reports/{id}/userdata` (strictly `<= 1 req/s`, honest `User-Agent`, cached on disk and across daily GitHub Actions runs via `actions/cache@v4`) to rebuild superseded C-3/C-4 line items (including `expenses`, `non_itemized_cash_expenses`, `contributions_inkind`, `misc_receipts` as `C3-DEP` subitems, `loans`, and `creditor_key` credit expenses) as well as resolve the ~269 active full-cycle `D-PYMT`/credit/legacy-small discrepancies to exact `matched` status. `wa_superseded_lines_omitted_by_socrata` fires only as fallback for older superseded reports not yet fetched in the rolling daily cache.
+   - **Mini-Reporting Exclusion & Release Notice:** Committees with `reporting_option = 'mini'` (`RCW 29B.25.020`) are tagged `:mini` and excluded from `expected_filing_calendar`. PDC Condition of Release (`RCW 42.56.070(9); AGO 1975 No. 15`) is disclosed in adapter metadata and `/about/disclosure`.
 3. **Form C-6 Independent Expenditures (`report_family = "ie_misc"`):**
    - `C6.2` vendor rows emit `schedule = 'expenditures'` (reconciling cover `spent_cents`), while `C6.3` identified-entity splits emit `schedule = 'ie_direct'`, `is_subitem = TRUE`, `is_excluded_from_cover = TRUE`, `is_supported = (for_or_against == 'For')` — feeding `v_targeted_ies` without double counting.
 
-### Live Production Metrics (`wa_pdc` on Neon Postgres 18)
-- **Committees:** `2,734` | **Logical Reports:** `1,208` | **Published Versions:** `1,527` (`1,208` active, `303` active amendments)
-- **Active Lines:** `6,809` | **Expected Filings:** `1,000` | **Targeted IEs:** `259` | **Covered C-3 Notices:** `235`
-- **Reconciliation (`1,527` versions):** `matched (none): 717` | `out_of_scope_schedule: 715` | `pending_verification (Fast Tier): 95` | **`our_bug_count = 0`**
-- **Fast Tier Cadence:** Runs every 30 minutes alongside MA OCPF (`~0.2s` via O(1) stub cache in `fetch_recent_index` -> `fetch_filing_detail`).
+### Live Full-2026 Production Metrics (`wa_pdc` on Neon Scale)
+- **Committees:** `2,778` | **Logical Reports:** `60,328` | **Published Versions:** `64,922` (`60,328` active, `4,594` superseded, `3,564` active amendments)
+- **Total Lines:** `289,070` (`284,441` active) | **Expected Filings:** `5,736` (excluding `:mini` reporters) | **Targeted IEs:** `1,882` | **Covered C-3 Notices:** `44,424`
+- **Superseded Line-Item Recovery (`userdata`):** `425` superseded versions already cleared of `wa_superseded_lines_omitted_by_socrata` (`240` with non-zero restored lines + `185` zero-expense filings), growing by `200/day` via cached nightly runs; live chain `110404964 -> 110404965` (`+$0.10` misc receipt; cash on hand `$1,495.65 -> $1,495.75`) verified in both unit tests and live Neon!
+- **Reconciliation (`64,922` versions):** `matched: 51,617` | `out_of_scope_schedule: 13,121` | `pending_verification (Fast Tier): 179` | `unresolved_withheld: 2` | `quarantined: 1` | **`our_bug_count = 0`**
+- **Fast Tier Cadence:** Runs every 30 minutes ordered by `:updated_at DESC, report_number DESC` alongside MA OCPF and NY NYSBOE.
 - **Live Examples:**
   - Committee Profile: [No on 645](https://disclosure.onconcourse.com/committees/wa_pdc%3Acommittee%3A42211)
+  - Amendment Diff (userdata restored): [Donnell "Tank" Tanksley (`110404964 -> 110404965`)](https://disclosure.onconcourse.com/filings/wa_pdc%3Areport%3A110404965/diff)
   - Amendment Diff: [No on 645 (`110401908 -> 110402554`)](https://disclosure.onconcourse.com/filings/wa_pdc%3Areport%3A110402554/diff)
 
 ---
@@ -75,16 +80,17 @@ Full-state offline audit across all **12,364** real 2026 California Form 460 ver
 - **Bitemporal Lineage Keying:** `AMEND_ID = 0` uses `agency_filing_id = FILING_ID`; amendments use `f"{FILING_ID}-A{AMEND_ID}"` with `previous_agency_filing_id` linking to the prior version and `AMENDEXP_1..3` captured in `amendment_reason`.
 - **Privacy:** CAL-ACCESS disclosure tables omit street addresses natively; Form 410 `CVR_SO_CD.TSV` `BANK_ADR1`/`BANK_ADR2` fields are isolated in `raw_street_address` and never exposed in views or exports.
 
-### Live Production Metrics (`ca_calaccess` on Neon Postgres 18)
-- **Committees:** `1,200` (including `36` newly registered 2026 committees from Form 410) | **Logical Reports:** `941` | **Published Versions:** `1,500` (`941` active, `386` active amendments)
-- **Active Lines:** `132,404` | **Expected Filings:** `750` | **Targeted IEs:** `9,990` | **Covered F497 Notices:** `33`
-- **Reconciliation (`1,500` versions):** `matched (none): 688` | `unitemized: 811` | `filer_arithmetic: 1` | **`our_bug_count = 0`**
+### Live Full-2026 Production Metrics (`ca_calaccess` on Neon Scale)
+- **Committees:** `4,550` (100% of 2026 active filers + newly organized Form 410 committees) | **Logical Reports:** `47,745` | **Published Versions:** `51,903` (`12,722` F460 + `35,017` F497 + `4,164` F496; `4,158` superseded, `3,499` active amendments)
+- **Total Lines:** `4,526,726` (`3,654,077` active) | **Expected Filings:** `13,506` | **Targeted IEs:** `947,079` | **Covered F497 Notices:** `27,370`
+- **Reconciliation (`51,903` versions):** `matched: 44,135` | `unitemized: 7,740` | `filer_arithmetic: 4` | `out_of_scope_schedule: 3` | `unresolved_withheld: 38` | `quarantined: 2` (`3176795`, `3176795-A1`) | **`our_bug_count = 0`**
 - **Live Examples:**
   - Committee Profile: [Building a Better California](https://disclosure.onconcourse.com/committees/ca_calaccess%3Afiler%3A1486767) (`$175.7M` raised)
   - Amendment Diff: [Building a Better California (`3215978 -> 3215978-A1`)](https://disclosure.onconcourse.com/filings/ca_calaccess%3Areport%3A3215978-A1/diff)
 
 ---
 
-## 3. Production Performance Optimizations (Migrations `008` & `009` + Batched Detectors)
-- **Migration `009_fast_views_and_indexes.sql`:** Replaced the `SECURITY DEFINER` `v_reports_as_of(now())` fence on `v_current_reports` and `MATERIALIZED` full-scan CTEs on `v_committee_profiles` with inlineable indexed `LATERAL` views + partial targeted-IE and active-filing indexes. Result: live Neon committee profiles dropped from **9.5s -> 0.22s** (**42x speedup**), and multi-state global search across 2.3M active lines dropped from **27.9s -> 2.9s** (**10x speedup**).
-- **Batched Alert Outbox (`enqueue_alerts_batch`):** Upgraded `detect_missing_late_filers`, `detect_new_committees`, and `detect_targeted_ies` from per-row WAN round-trips to batched `executemany` + single suppression prefetch, cutting California's 9,990-IE detector run on Neon from **>18 minutes -> 18.5 seconds** (**60x speedup**).
+## 3. Production Performance Optimizations (Migrations `008`, `009`, `010` + `COPY` Streaming)
+- **BulkLineageIndex + PostgreSQL `COPY` (`src/odp/lineage.py`, `src/odp/ingestion.py`):** Streams multi-million-row full-cycle state archives (`4.53M` CA, `4.48M` TX, `1.33M` NY) in chunked `iter_parsed_batches()` batches directly into Neon Scale with NUL-byte sanitization and constant low RAM.
+- **Migration `009_fast_views_and_indexes.sql` & `010_full_cycle_scale_indexes.sql`:** Inlined `v_current_reports` and `v_targeted_ies` (removing `MATERIALIZED` full-scan fences), added partial descending indexes matching `WHERE NOT is_rolled_back` and `(tx_date DESC, amount_cents DESC)`, and added committee/version-scoped point-in-time functions (`v_reports_as_of_committee`, `v_lines_as_of_version`). Result at **11.2M rows / 964k targeted IEs**: home feed `8.9s -> 0.76s`, `/watchlist` `>60s -> 0.86s`, `?as_of=` `>60s -> 0.83s`, and broad `q=committee` search `>40s -> 1.4s` (cold WAN).
+- **Batched Alert Outbox (`enqueue_alerts_batch`) & `alert_limit=2000` IE cap:** Keeps CA's `947,079`-IE detector run at `38.6s` on Neon Scale.
