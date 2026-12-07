@@ -133,12 +133,12 @@ def detect_missing_late_filers(
                 AND lr.committee_ns_id = ef.committee_ns_id
                 AND lr.report_family = ef.report_family
                 AND (
-                  lr.filing_year = ef.filing_year
-                  OR (
-                    ef.period_start IS NOT NULL AND ef.period_end IS NOT NULL
-                    AND lr.period_start IS NOT NULL AND lr.period_end IS NOT NULL
-                    AND lr.period_start <= ef.period_end AND ef.period_start <= lr.period_end
-                  )
+                  CASE
+                    WHEN ef.period_start IS NOT NULL AND ef.period_end IS NOT NULL
+                     AND lr.period_start IS NOT NULL AND lr.period_end IS NOT NULL
+                      THEN (lr.period_start <= ef.period_end AND ef.period_start <= lr.period_end)
+                    ELSE lr.filing_year = ef.filing_year
+                  END
                 )
                 AND rw.status = 'published'
                 AND NOT rv.is_rolled_back
@@ -401,6 +401,7 @@ def run_all_detectors(
                     FROM committees c
                     WHERE c.source_system = %s
                       AND c.is_active
+                      AND c.closed_date IS NULL
                       AND COALESCE(c.account_type_code, '') NOT LIKE '%%:mini'
                       AND EXISTS (
                         SELECT 1 FROM logical_reports lr

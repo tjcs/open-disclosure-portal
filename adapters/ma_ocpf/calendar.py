@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -25,6 +25,15 @@ class StatutoryDeadline:
     period_end: date | None
     due_at: datetime
     source_note: str
+
+
+def next_business_day(d: date) -> date:
+    """Roll Saturday/Sunday statutory deadlines to Monday per M.G.L. c. 4 s. 9."""
+    if d.weekday() == 5:  # Saturday -> Monday
+        return d + timedelta(days=2)
+    if d.weekday() == 6:  # Sunday -> Monday
+        return d + timedelta(days=1)
+    return d
 
 
 def _end_of_day_utc(d: date) -> datetime:
@@ -57,8 +66,8 @@ def statutory_ma_deadlines(cycle_year: int) -> list[StatutoryDeadline]:
             filing_year=cycle_year,
             period_start=date(cycle_year, 1, 1),
             period_end=date(cycle_year, 12, 31),
-            due_at=_end_of_day_utc(date(cycle_year + 1, 1, 20)),
-            source_note="M.G.L. c. 55 s. 18 statutory Year-End deadline (Jan 20)",
+            due_at=_end_of_day_utc(next_business_day(date(cycle_year + 1, 1, 20))),
+            source_note="M.G.L. c. 55 s. 18 statutory Year-End deadline (Jan 20, next business day)",
         )
     ]
 

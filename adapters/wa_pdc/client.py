@@ -34,6 +34,7 @@ WA_CONTRIBS_DS = "kv7h-kjye"    # Contributions to Candidates and Political Comm
 WA_EXPEND_DS = "tijg-9zyp"      # Expenditures by Candidates and Political Committees
 WA_IES_DS = "67cp-h962"         # Independent Campaign Expenditures (Form C6)
 WA_LOANS_DS = "d2ig-r3q4"       # Loans to Candidates and Political Committees (Schedule L.1-L.3)
+WA_CALENDAR_DS = "uwe8-9un3"    # Official PDC Reporting Dates (holiday/weekend-adjusted)
 
 WA_DATASET_FILES: dict[str, str] = {
     "committees": "committees.json",
@@ -311,6 +312,20 @@ class WaPdcHttpClient:
                 "$where": " AND ".join(clauses),
                 "$order": ":updated_at DESC, report_number DESC",
                 "$limit": max(1, min(limit, 2000)),
+            },
+        )
+
+    def fetch_reporting_calendar(self, cycle_year: int) -> list[dict[str, Any]]:
+        """Fetch official holiday/weekend-adjusted C-4 due dates from PDC dataset uwe8-9un3."""
+        return self.query_soda(
+            WA_CALENDAR_DS,
+            {
+                "$where": (
+                    f"report_type='C4' AND due_date >= '{cycle_year}-01-01' "
+                    f"AND due_date <= '{cycle_year + 1}-02-01'"
+                ),
+                "$order": "due_date ASC",
+                "$limit": 200,
             },
         )
 

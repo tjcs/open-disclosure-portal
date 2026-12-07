@@ -983,3 +983,80 @@ def test_wa_loans_d2ig_r3q4_and_creditor_key_userdata() -> None:
     rec_c4 = reconcile_report(bundle_c4.version, bundle_c4.lines, logical_report=bundle_c4.logical_report)
     assert rec_c4.reconciliation_status == "matched"
     assert rec_c4.itemized_spent_sum_cents == 150000
+
+
+def test_wa_calendar_uwe8_9un3_holiday_adjusted_due_dates() -> None:
+    """Verify official PDC uwe8-9un3 weekend/holiday adjustments, Pacific Time UTC offset, and special-election filtering."""
+    from datetime import date, datetime, timezone
+    from adapters.wa_pdc.calendar import build_wa_expected_filing_calendar
+
+    sample_uwe8_rows = [
+        # Special-election row -> MUST be excluded from statewide calendar!
+        {
+            "report_type": "C4",
+            "reporting_period_type": "TwentyOneDayPreElection",
+            "start_date": "2025-12-01T00:00:00.000",
+            "end_date": "2026-01-19T00:00:00.000",
+            "due_date": "2026-01-20T00:00:00.000",
+        },
+        # April Monthly shifted from Sunday May 10 -> Monday May 11, 2026 (PDT = UTC-7 -> May 12 06:59:59Z)
+        {
+            "report_type": "C4",
+            "reporting_period_type": "Monthly",
+            "start_date": "2026-04-01T00:00:00.000",
+            "end_date": "2026-04-30T00:00:00.000",
+            "due_date": "2026-05-11T00:00:00.000",
+        },
+        # September Monthly shifted from Saturday Oct 10 -> Monday Oct 12, 2026
+        {
+            "report_type": "C4",
+            "reporting_period_type": "Monthly",
+            "start_date": "2026-09-01T00:00:00.000",
+            "end_date": "2026-09-30T00:00:00.000",
+            "due_date": "2026-10-12T00:00:00.000",
+        },
+        # Post-General due Dec 10, 2026 (PST = UTC-8 -> Dec 11 07:59:59Z)
+        {
+            "report_type": "C4",
+            "reporting_period_type": "PostGeneral",
+            "start_date": "2026-10-27T00:00:00.000",
+            "end_date": "2026-11-30T00:00:00.000",
+            "due_date": "2026-12-10T00:00:00.000",
+        },
+        # December Monthly shifted from Sunday Jan 10, 2027 -> Monday Jan 11, 2027
+        {
+            "report_type": "C4",
+            "reporting_period_type": "Monthly",
+            "start_date": "2026-12-01T00:00:00.000",
+            "end_date": "2026-12-31T00:00:00.000",
+            "due_date": "2027-01-11T00:00:00.000",
+        },
+        # Non-C4 row (L2 lobbyist) -> MUST be ignored
+        {
+            "report_type": "L2",
+            "reporting_period_type": "Monthly",
+            "start_date": "2026-04-01T00:00:00.000",
+            "end_date": "2026-04-30T00:00:00.000",
+            "due_date": "2026-05-15T00:00:00.000",
+        },
+    ]
+
+    rules = build_wa_expected_filing_calendar(
+        2026,
+        active_committee_ns_ids=["wa_pdc:committee:41284"],
+        calendar_rows=sample_uwe8_rows,
+    )
+    assert len(rules) == 4
+    by_period = {(r.report_family, r.period_start): r for r in rules}
+    assert ("monthly", date(2026, 4, 1)) in by_period
+    assert by_period[("monthly", date(2026, 4, 1))].due_at == datetime(
+        2026, 5, 12, 6, 59, 59, tzinfo=timezone.utc
+    )
+    assert ("monthly", date(2026, 9, 1)) in by_period
+    assert "uwe8-9un3 due 2026-10-12" in (by_period[("monthly", date(2026, 9, 1))].source_note or "")
+    assert ("post_election", date(2026, 10, 27)) in by_period
+    assert by_period[("post_election", date(2026, 10, 27))].due_at == datetime(
+        2026, 12, 11, 7, 59, 59, tzinfo=timezone.utc
+    )
+    assert ("monthly", date(2026, 12, 1)) in by_period
+    assert "uwe8-9un3 due 2027-01-11" in (by_period[("monthly", date(2026, 12, 1))].source_note or "")

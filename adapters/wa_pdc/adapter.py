@@ -187,9 +187,16 @@ class WaPdcAdapter(StateAdapter):
         return batch
 
     def expected_filing_calendar(self, cycle_year: int) -> list[ExpectedFilingRule]:
+        calendar_rows: list[dict[str, Any]] | None = None
+        if not self.local_dir_override:
+            try:
+                calendar_rows = self.client.fetch_reporting_calendar(cycle_year)
+            except Exception:
+                calendar_rows = None
         return build_wa_expected_filing_calendar(
             cycle_year,
             active_committee_ns_ids=self._active_committee_ns_ids,
+            calendar_rows=calendar_rows,
         )
 
     def official_filing_url(self, agency_filing_id: str, is_misc: bool = False) -> str:
