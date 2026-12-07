@@ -116,6 +116,91 @@ def enqueue_alert(
         return int(row["alert_id"]) if row else None
 
 
+def enqueue_alerts_batch(
+    conn: psycopg.Connection[Any],
+    *,
+    source_system: str,
+    alerts: list[dict[str, Any]],
+) -> int:
+    """
+    Bulk-insert deduplicated alerts into alert_outbox in O(1) WAN round-trips
+    while respecting active committee/version suppressions.
+    Returns exact count of newly inserted alerts.
+    """
+    if not alerts:
+        return 0
+
+    suppressed_committees: set[str] = set()
+    suppressed_versions: set[str] = set()
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT target_type, target_id
+            FROM suppressions
+            WHERE source_system = %s
+              AND lifted_at IS NULL
+              AND target_type IN ('committee', 'version');
+            """,
+            (source_system,),
+        )
+        for srow in cur.fetchall():
+            if srow["target_type"] == "committee":
+                suppressed_committees.add(srow["target_id"])
+            elif srow["target_type"] == "version":
+                suppressed_versions.add(srow["target_id"])
+
+        cur.execute("SELECT count(*)::BIGINT AS cnt FROM alert_outbox WHERE source_system = %s;", (source_system,))
+        before_cnt = int(cur.fetchone()["cnt"])
+
+        params: list[tuple[Any, ...]] = []
+        seen_keys: set[tuple[str, str, str]] = set()
+        for item in alerts:
+            key = (
+                str(item["agency_filing_id"]),
+                str(item.get("agency_amendment_id", "")),
+                str(item["content_hash"]),
+            )
+            if key in seen_keys:
+                continue
+            seen_keys.add(key)
+            cid = item.get("committee_ns_id")
+            vid = item.get("version_id")
+            status = item.get("status", "pending")
+            if (cid and cid in suppressed_committees) or (vid and vid in suppressed_versions):
+                status = "suppressed"
+            params.append(
+                (
+                    source_system,
+                    key[0],
+                    key[1],
+                    key[2],
+                    item["alert_kind"],
+                    cid,
+                    vid,
+                    item["subject"],
+                    item["body_text"],
+                    item["body_html"],
+                    status,
+                )
+            )
+
+        # Insert in batches of 500 via psycopg3 pipelined executemany
+        insert_sql = """
+            INSERT INTO alert_outbox (
+              source_system, agency_filing_id, agency_amendment_id, content_hash,
+              alert_kind, committee_ns_id, version_id, subject, body_text, body_html, status
+            )
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            ON CONFLICT (agency_filing_id, agency_amendment_id, content_hash) DO NOTHING;
+        """
+        for idx in range(0, len(params), 500):
+            cur.executemany(insert_sql, params[idx : idx + 500])
+
+        cur.execute("SELECT count(*)::BIGINT AS cnt FROM alert_outbox WHERE source_system = %s;", (source_system,))
+        after_cnt = int(cur.fetchone()["cnt"])
+        return max(0, after_cnt - before_cnt)
+
+
 def build_filing_alert_copy(
     *,
     committee_name: str,

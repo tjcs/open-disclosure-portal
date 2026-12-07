@@ -13,7 +13,7 @@ from odp.digests import (
     build_missing_late_alert_copy,
     build_new_committee_alert_copy,
     build_targeted_ie_alert_copy,
-    enqueue_alert,
+    enqueue_alerts_batch,
 )
 from odp.lineage import ensure_stub_committee
 from odp.models import DetectorResult
@@ -135,6 +135,9 @@ def detect_missing_late_filers(
         )
         expected_rows = cur.fetchall()
 
+    pending_updates: list[tuple[str, str | None, int]] = []
+    pending_alerts: list[dict[str, Any]] = []
+
     for row in expected_rows:
         expected_id = int(row["expected_id"])
         due_at: datetime = row["due_at"]
@@ -192,16 +195,7 @@ def detect_missing_late_filers(
                 new_status = "upcoming"
 
         if new_status != row["status"] or obs_lr_id != row["observed_logical_report_id"]:
-            with conn.cursor() as cur:
-                cur.execute(
-                    """
-                    UPDATE expected_filings
-                    SET status = %s,
-                        observed_logical_report_id = %s
-                    WHERE expected_id = %s;
-                    """,
-                    (new_status, obs_lr_id, expected_id),
-                )
+            pending_updates.append((new_status, obs_lr_id, expected_id))
             updated_count += 1
 
         if new_status == "missing_overdue":
@@ -219,20 +213,35 @@ def detect_missing_late_filers(
                 city=row["city"],
                 state=row["state"],
             )
-            alert_id = enqueue_alert(
-                conn,
-                source_system=source_system,
-                agency_filing_id=f"expected:{expected_id}",
-                agency_amendment_id="",
-                content_hash=content_hash,
-                alert_kind="missing_late",
-                committee_ns_id=row["committee_ns_id"],
-                subject=subject,
-                body_text=body_text,
-                body_html=body_html,
+            pending_alerts.append(
+                {
+                    "agency_filing_id": f"expected:{expected_id}",
+                    "agency_amendment_id": "",
+                    "content_hash": content_hash,
+                    "alert_kind": "missing_late",
+                    "committee_ns_id": row["committee_ns_id"],
+                    "subject": subject,
+                    "body_text": body_text,
+                    "body_html": body_html,
+                }
             )
-            if alert_id is not None:
-                alerts_created += 1
+
+    if pending_updates:
+        with conn.cursor() as cur:
+            cur.executemany(
+                """
+                UPDATE expected_filings
+                SET status = %s,
+                    observed_logical_report_id = %s
+                WHERE expected_id = %s;
+                """,
+                pending_updates,
+            )
+
+    if pending_alerts:
+        alerts_created = enqueue_alerts_batch(
+            conn, source_system=source_system, alerts=pending_alerts
+        )
 
     return updated_count, missing_overdue_count, alerts_created
 
@@ -278,7 +287,8 @@ def detect_new_committees(
         )
         rows = cur.fetchall()
 
-    if queue_alerts:
+    if queue_alerts and rows:
+        pending_nc: list[dict[str, Any]] = []
         for row in rows:
             subject, body_text, body_html, content_hash = build_new_committee_alert_copy(
                 committee_ns_id=row["committee_ns_id"],
@@ -290,20 +300,21 @@ def detect_new_committees(
                 city=row["city"],
                 state=row["state"],
             )
-            alert_id = enqueue_alert(
-                conn,
-                source_system=source_system,
-                agency_filing_id=f"new_committee:{row['committee_ns_id']}",
-                agency_amendment_id="",
-                content_hash=content_hash,
-                alert_kind="new_committee",
-                committee_ns_id=row["committee_ns_id"],
-                subject=subject,
-                body_text=body_text,
-                body_html=body_html,
+            pending_nc.append(
+                {
+                    "agency_filing_id": f"new_committee:{row['committee_ns_id']}",
+                    "agency_amendment_id": "",
+                    "content_hash": content_hash,
+                    "alert_kind": "new_committee",
+                    "committee_ns_id": row["committee_ns_id"],
+                    "subject": subject,
+                    "body_text": body_text,
+                    "body_html": body_html,
+                }
             )
-            if alert_id is not None:
-                alerts_created += 1
+        alerts_created = enqueue_alerts_batch(
+            conn, source_system=source_system, alerts=pending_nc
+        )
 
     return len(rows), alerts_created
 
@@ -336,7 +347,8 @@ def detect_targeted_ies(
         )
         rows = cur.fetchall()
 
-    if queue_alerts:
+    if queue_alerts and rows:
+        pending_ie: list[dict[str, Any]] = []
         for row in rows:
             subject, body_text, body_html, content_hash = build_targeted_ie_alert_copy(
                 committee_name=row["committee_name"],
@@ -350,21 +362,22 @@ def detect_targeted_ies(
                 state=row["state"],
                 purpose_description=row["purpose_description"],
             )
-            alert_id = enqueue_alert(
-                conn,
-                source_system=source_system,
-                agency_filing_id=row["agency_filing_id"],
-                agency_amendment_id="",
-                content_hash=content_hash,
-                alert_kind="targeted_ie",
-                committee_ns_id=row["committee_ns_id"],
-                version_id=row["version_id"],
-                subject=subject,
-                body_text=body_text,
-                body_html=body_html,
+            pending_ie.append(
+                {
+                    "agency_filing_id": row["agency_filing_id"],
+                    "agency_amendment_id": "",
+                    "content_hash": content_hash,
+                    "alert_kind": "targeted_ie",
+                    "committee_ns_id": row["committee_ns_id"],
+                    "version_id": row["version_id"],
+                    "subject": subject,
+                    "body_text": body_text,
+                    "body_html": body_html,
+                }
             )
-            if alert_id is not None:
-                alerts_created += 1
+        alerts_created = enqueue_alerts_batch(
+            conn, source_system=source_system, alerts=pending_ie
+        )
 
     return len(rows), alerts_created
 
