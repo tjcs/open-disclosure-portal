@@ -396,50 +396,69 @@ class WaPdcHttpClient:
                     reports_by_no[rno] = r
 
             reports = list(reports_by_no.values())
+
+            # 3a. Bounded run: fetch itemized rows strictly for selected report_numbers
+            c3_c4_active_rnos = [
+                str(r["report_number"]).strip()
+                for r in reports
+                if r.get("origin") in ("C3", "C4")
+                and r.get("report_number")
+                and not r.get("amended_by_report")
+            ]
+            c4_active_rnos = [
+                str(r["report_number"]).strip()
+                for r in reports
+                if r.get("origin") == "C4"
+                and r.get("report_number")
+                and not r.get("amended_by_report")
+            ]
+            c6_rnos = [
+                str(r["report_number"]).strip().removeprefix("C6-").removeprefix("c6-")
+                for r in reports
+                if r.get("origin") == "C6" and r.get("report_number")
+            ]
+
+            contribs = (
+                self.fetch_lines_for_reports(WA_CONTRIBS_DS, c3_c4_active_rnos)
+                if c3_c4_active_rnos
+                else []
+            )
+            expend = (
+                self.fetch_lines_for_reports(WA_EXPEND_DS, c4_active_rnos)
+                if c4_active_rnos
+                else []
+            )
+            ies = (
+                self.fetch_lines_for_reports(WA_IES_DS, c6_rnos)
+                if c6_rnos
+                else []
+            )
         else:
+            # Full-cycle run: paginate directly by election_year (~15 HTTP requests total vs 1,000+ IN-lists!)
             reports = self.paginate_soda(
                 WA_REPORTS_DS,
                 where=f"election_year='{cycle_year}' AND origin in ('C4','C3','C6')",
                 order="receipt_date ASC, report_number ASC",
-                page_size=20000,
+                page_size=25000,
             )
-
-        # 3. Fetch matching itemized contributions, expenditures, and C6 IE schedules
-        c3_c4_active_rnos = [
-            str(r["report_number"]).strip()
-            for r in reports
-            if r.get("origin") in ("C3", "C4")
-            and r.get("report_number")
-            and not r.get("amended_by_report")
-        ]
-        c4_active_rnos = [
-            str(r["report_number"]).strip()
-            for r in reports
-            if r.get("origin") == "C4"
-            and r.get("report_number")
-            and not r.get("amended_by_report")
-        ]
-        c6_rnos = [
-            str(r["report_number"]).strip().removeprefix("C6-").removeprefix("c6-")
-            for r in reports
-            if r.get("origin") == "C6" and r.get("report_number")
-        ]
-
-        contribs = (
-            self.fetch_lines_for_reports(WA_CONTRIBS_DS, c3_c4_active_rnos)
-            if c3_c4_active_rnos
-            else []
-        )
-        expend = (
-            self.fetch_lines_for_reports(WA_EXPEND_DS, c4_active_rnos)
-            if c4_active_rnos
-            else []
-        )
-        ies = (
-            self.fetch_lines_for_reports(WA_IES_DS, c6_rnos)
-            if c6_rnos
-            else []
-        )
+            contribs = self.paginate_soda(
+                WA_CONTRIBS_DS,
+                where=f"election_year='{cycle_year}'",
+                order=":id",
+                page_size=50000,
+            )
+            expend = self.paginate_soda(
+                WA_EXPEND_DS,
+                where=f"election_year='{cycle_year}'",
+                order=":id",
+                page_size=50000,
+            )
+            ies = self.paginate_soda(
+                WA_IES_DS,
+                where=f"election_year='{cycle_year}'",
+                order=":id",
+                page_size=50000,
+            )
 
         payloads: dict[str, list[dict[str, Any]]] = {
             "committees": committees,

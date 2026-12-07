@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import csv
+from collections import defaultdict
+from collections.abc import Iterator
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -135,6 +138,71 @@ class TxTecAdapter(StateAdapter):
             c.committee_ns_id for c in batch.committees if c.is_active
         ]
         return batch
+
+    def iter_parsed_batches(
+        self,
+        file_paths: dict[str, Path],
+        batch_id: str,
+        *,
+        max_reports_per_chunk: int = 4000,
+    ) -> Iterator[ParsedBatch]:
+        """
+        Stream full-cycle TX TEC filings in memory-bounded chunks while keeping every
+        committee's amendment chain intact inside the same chunk.
+        """
+        cover_path = file_paths.get("cover")
+        if cover_path is None or not cover_path.exists():
+            yield self.parse_reports_and_lines(file_paths, batch_id)
+            return
+
+        target_year = str(self._last_cycle_year)
+        groups_by_filer: dict[str, list[str]] = defaultdict(list)
+        for role in ("cover", "cover_ss", "cover_t"):
+            p = file_paths.get(role)
+            if p is None or not p.exists():
+                continue
+            with p.open("r", encoding="utf-8-sig", errors="replace", newline="") as fh:
+                for row in csv.DictReader(fh):
+                    rd = (row.get("receivedDt") or row.get("filedDt") or "").strip()
+                    if not rd.startswith(target_year):
+                        continue
+                    rid = (row.get("reportInfoIdent") or "").strip()
+                    fid = (row.get("filerIdent") or "").strip()
+                    if rid and fid:
+                        groups_by_filer[fid].append(rid)
+
+        chunks: list[set[str]] = []
+        cur: set[str] = set()
+        for fid in sorted(groups_by_filer.keys()):
+            rids = groups_by_filer[fid]
+            if cur and len(cur) + len(rids) > max_reports_per_chunk:
+                chunks.append(cur)
+                cur = set()
+            cur.update(rids)
+        if cur:
+            chunks.append(cur)
+
+        if not chunks:
+            yield self.parse_reports_and_lines(file_paths, batch_id)
+            return
+
+        active_ids: set[str] = set()
+        for idx, rids in enumerate(chunks):
+            batch = parse_tx_tec_bulk_files(
+                file_paths,
+                batch_id,
+                parser_version=self.parser_version,
+                mapping_version=self.mapping_version,
+                cycle_year=self._last_cycle_year,
+                report_id_filter=rids,
+                include_cycle_filers=(idx == 0),
+            )
+            for c in batch.committees:
+                if c.is_active:
+                    active_ids.add(c.committee_ns_id)
+            yield batch
+
+        self._active_committee_ns_ids = sorted(active_ids)
 
     def expected_filing_calendar(self, cycle_year: int) -> list[ExpectedFilingRule]:
         return build_tx_expected_filing_calendar(

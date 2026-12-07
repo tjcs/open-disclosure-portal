@@ -13,13 +13,13 @@ def build_wa_expected_filing_calendar(
     cycle_year: int,
     *,
     active_committee_ns_ids: Sequence[str],
-    max_committees: int = 400,
+    max_committees: int | None = None,
 ) -> list[ExpectedFilingRule]:
     """
     Generate key Washington PDC statutory C-4 periodic deadlines (RCW 42.17A.235)
     for active full-reporting WA committees, with a 24-hour export-lag grace window.
     """
-    selected = list(active_committee_ns_ids)[:max_committees]
+    selected = list(active_committee_ns_ids)[:max_committees] if max_committees else list(active_committee_ns_ids)
     # Statutory key C-4 reporting milestones across an election year:
     # - Monthly C-4 due 10th of the following month (sampled at major election-year checkpoints)
     # - 21-day Pre-Primary, 7-day Pre-Primary, Post-Primary (Sep 10),

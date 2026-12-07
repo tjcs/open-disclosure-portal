@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
+from collections.abc import Iterator
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -125,6 +127,91 @@ class CaCalAccessAdapter(StateAdapter):
             c.committee_ns_id for c in batch.committees if c.is_active
         ]
         return batch
+
+    def iter_parsed_batches(
+        self,
+        file_paths: dict[str, Path],
+        batch_id: str,
+        *,
+        max_filings_per_chunk: int = 3500,
+        max_lines_per_chunk: int = 350000,
+    ) -> Iterator[ParsedBatch]:
+        """
+        Stream full-cycle California CAL-ACCESS TSVs in memory-bounded chunks (keeping all
+        AMEND_ID versions of each FILING_ID together) so multi-million-row cycles stay <600 MB RAM.
+        """
+        cvr_path = file_paths.get("cvr")
+        if cvr_path is None or not cvr_path.exists():
+            yield self.parse_reports_and_lines(file_paths, batch_id)
+            return
+
+        all_fids: list[str] = []
+        seen_fids: set[str] = set()
+        with cvr_path.open("rb") as fh:
+            hdr = fh.readline().decode("latin-1", errors="replace").rstrip("\r\n").split("\t")
+            idx_fid = hdr.index("FILING_ID") if "FILING_ID" in hdr else 0
+            idx_ft = hdr.index("FORM_TYPE") if "FORM_TYPE" in hdr else 3
+            for raw in fh:
+                parts = raw.decode("latin-1", errors="replace").rstrip("\r\n").split("\t")
+                if len(parts) <= max(idx_fid, idx_ft):
+                    continue
+                if parts[idx_ft].strip().upper() not in ("F460", "F496", "F497"):
+                    continue
+                fid = parts[idx_fid].strip()
+                if fid and fid not in seen_fids:
+                    seen_fids.add(fid)
+                    all_fids.append(fid)
+        all_fids.sort()
+
+        # Fast 1-pass byte-prefix line count per FILING_ID across rcpt + expn
+        line_counts: dict[str, int] = defaultdict(int)
+        for role in ("rcpt", "expn", "s497"):
+            p = file_paths.get(role)
+            if p is None or not p.exists():
+                continue
+            with p.open("rb") as fh:
+                fh.readline()
+                for raw in fh:
+                    tab = raw.find(b"\t")
+                    if tab > 0:
+                        fid = raw[:tab].decode("ascii", errors="ignore")
+                        if fid in seen_fids:
+                            line_counts[fid] += 1
+
+        chunks: list[set[str]] = []
+        cur_chunk: set[str] = set()
+        cur_lines = 0
+        for fid in all_fids:
+            fcnt = line_counts.get(fid, 0)
+            if cur_chunk and (
+                len(cur_chunk) >= max_filings_per_chunk
+                or cur_lines + fcnt > max_lines_per_chunk
+            ):
+                chunks.append(cur_chunk)
+                cur_chunk = set()
+                cur_lines = 0
+            cur_chunk.add(fid)
+            cur_lines += fcnt
+        if cur_chunk:
+            chunks.append(cur_chunk)
+
+        active_ids: set[str] = set()
+        for idx, chunk_fids in enumerate(chunks):
+            batch = parse_ca_calaccess_bulk_files(
+                file_paths,
+                batch_id,
+                parser_version=self.parser_version,
+                mapping_version=self.mapping_version,
+                cycle_year=self._last_cycle_year,
+                filing_id_filter=chunk_fids,
+                include_committees_so=(idx == 0),
+            )
+            for c in batch.committees:
+                if c.is_active:
+                    active_ids.add(c.committee_ns_id)
+            yield batch
+
+        self._active_committee_ns_ids = sorted(active_ids)
 
     def expected_filing_calendar(self, cycle_year: int) -> list[ExpectedFilingRule]:
         return build_ca_expected_filing_calendar(

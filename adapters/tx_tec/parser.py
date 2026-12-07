@@ -355,6 +355,8 @@ def parse_tx_tec_bulk_files(
     mapping_version: str = "3.0.0",
     cycle_year: int = 2026,
     max_reports: int | None = None,
+    report_id_filter: set[str] | None = None,
+    include_cycle_filers: bool = True,
 ) -> ParsedBatch:
     """
     Parse validated Texas TEC bulk CSVs for a given cycle year into canonical DTOs.
@@ -482,19 +484,24 @@ def parse_tx_tec_bulk_files(
 
         raw_cover_rows = capped
 
+    if report_id_filter is not None:
+        raw_cover_rows = [
+            item for item in raw_cover_rows if item[1]["reportInfoIdent"].strip() in report_id_filter
+        ]
+
     # 2. Load committees from filers.csv (only for filers active in cycle_year + newly organized in cycle_year)
     needed_filer_ids = {r["filerIdent"].strip() for _, r, _ in raw_cover_rows}
     committees_by_fid: dict[str, CommitteeDTO] = {}
     if filers_path and filers_path.exists():
-        # Include all filers appearing in cycle_year reports plus any filer organized in cycle_year
-        with filers_path.open("r", encoding="utf-8-sig", errors="replace", newline="") as fh:
-            for row in csv.DictReader(fh):
-                fid = _clean_str(row.get("filerIdent"))
-                if not fid:
-                    continue
-                eff_start = (row.get("filerEffStartDt") or "").strip()
-                if fid in needed_filer_ids or eff_start.startswith(target_year_str):
-                    needed_filer_ids.add(fid)
+        if include_cycle_filers:
+            with filers_path.open("r", encoding="utf-8-sig", errors="replace", newline="") as fh:
+                for row in csv.DictReader(fh):
+                    fid = _clean_str(row.get("filerIdent"))
+                    if not fid:
+                        continue
+                    eff_start = (row.get("filerEffStartDt") or "").strip()
+                    if fid in needed_filer_ids or eff_start.startswith(target_year_str):
+                        needed_filer_ids.add(fid)
         committees_by_fid = parse_filers_csv(filers_path, filer_id_filter=needed_filer_ids)
 
     # Enrich committees with party / fallback info from cover rows

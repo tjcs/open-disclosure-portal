@@ -204,12 +204,14 @@ def parse_ca_calaccess_bulk_files(
     parser_version: str = "3.0.0",
     mapping_version: str = "3.0.0",
     cycle_year: int = 2026,
+    filing_id_filter: set[str] | None = None,
+    include_committees_so: bool = True,
 ) -> ParsedBatch:
     """Parse validated California SOS CAL-ACCESS cycle TSVs into a canonical ParsedBatch."""
     committees_by_id: dict[str, CommitteeDTO] = {}
 
     # 1. Hydrate committee registration dates & locations from Form 410 (CVR_SO_CD.TSV)
-    if "cvr_so" in file_paths and file_paths["cvr_so"].exists():
+    if include_committees_so and "cvr_so" in file_paths and file_paths["cvr_so"].exists():
         for _, row in _iter_tsv_dicts(file_paths["cvr_so"]):
             filer_id = clean_str(row.get("FILER_ID"))
             if not filer_id:
@@ -263,7 +265,7 @@ def parse_ca_calaccess_bulk_files(
     if "smry" in file_paths and file_paths["smry"].exists():
         for _, row in _iter_tsv_dicts(file_paths["smry"]):
             fid = clean_str(row.get("FILING_ID"))
-            if not fid:
+            if not fid or (filing_id_filter is not None and fid not in filing_id_filter):
                 continue
             try:
                 aid = int(clean_str(row.get("AMEND_ID")) or "0")
@@ -281,16 +283,40 @@ def parse_ca_calaccess_bulk_files(
             ft = (clean_str(row.get("FORM_TYPE")) or "").upper()
             if not fid or ft not in ("F460", "F496", "F497"):
                 continue
+            if filing_id_filter is not None and fid not in filing_id_filter:
+                continue
             try:
                 aid = int(clean_str(row.get("AMEND_ID")) or "0")
             except ValueError:
                 aid = 0
             cvr_by_fid[fid][aid] = (line_no, row)
 
-    # 4. Pre-index itemized tables by (FILING_ID, AMEND_ID)
+    # 4. Pre-index itemized tables by (FILING_ID, AMEND_ID) using fast byte-prefix filtering
+    #    when chunked so streaming full 2026 cycles skips non-chunk lines without decoding!
+    fid_bytes_filter = {f.encode("ascii") for f in cvr_by_fid}
+
+    def _iter_tsv_for_fids(path: Path) -> Iterator[tuple[int, dict[str, str]]]:
+        with path.open("rb") as fh:
+            hdr_bytes = fh.readline()
+            if not hdr_bytes:
+                return
+            hdr = [
+                c.strip()
+                for c in hdr_bytes.decode("latin-1", errors="replace").rstrip("\r\n").split("\t")
+            ]
+            n_cols = len(hdr)
+            for line_no, raw in enumerate(fh, start=2):
+                tab = raw.find(b"\t")
+                if tab <= 0 or raw[:tab] not in fid_bytes_filter:
+                    continue
+                parts = raw.decode("latin-1", errors="replace").rstrip("\r\n").split("\t")
+                if len(parts) < n_cols:
+                    parts.extend([""] * (n_cols - len(parts)))
+                yield line_no, dict(zip(hdr, parts))
+
     rcpt_by_key: dict[tuple[str, int], list[tuple[int, dict[str, str]]]] = defaultdict(list)
     if "rcpt" in file_paths and file_paths["rcpt"].exists():
-        for line_no, row in _iter_tsv_dicts(file_paths["rcpt"]):
+        for line_no, row in _iter_tsv_for_fids(file_paths["rcpt"]):
             fid = clean_str(row.get("FILING_ID"))
             if not fid or fid not in cvr_by_fid:
                 continue
@@ -302,7 +328,7 @@ def parse_ca_calaccess_bulk_files(
 
     expn_by_key: dict[tuple[str, int], list[tuple[int, dict[str, str]]]] = defaultdict(list)
     if "expn" in file_paths and file_paths["expn"].exists():
-        for line_no, row in _iter_tsv_dicts(file_paths["expn"]):
+        for line_no, row in _iter_tsv_for_fids(file_paths["expn"]):
             fid = clean_str(row.get("FILING_ID"))
             if not fid or fid not in cvr_by_fid:
                 continue
@@ -314,7 +340,7 @@ def parse_ca_calaccess_bulk_files(
 
     s496_by_key: dict[tuple[str, int], list[tuple[int, dict[str, str]]]] = defaultdict(list)
     if "s496" in file_paths and file_paths["s496"].exists():
-        for line_no, row in _iter_tsv_dicts(file_paths["s496"]):
+        for line_no, row in _iter_tsv_for_fids(file_paths["s496"]):
             fid = clean_str(row.get("FILING_ID"))
             if not fid or fid not in cvr_by_fid:
                 continue
@@ -326,7 +352,7 @@ def parse_ca_calaccess_bulk_files(
 
     s497_by_key: dict[tuple[str, int], list[tuple[int, dict[str, str]]]] = defaultdict(list)
     if "s497" in file_paths and file_paths["s497"].exists():
-        for line_no, row in _iter_tsv_dicts(file_paths["s497"]):
+        for line_no, row in _iter_tsv_for_fids(file_paths["s497"]):
             fid = clean_str(row.get("FILING_ID"))
             if not fid or fid not in cvr_by_fid:
                 continue

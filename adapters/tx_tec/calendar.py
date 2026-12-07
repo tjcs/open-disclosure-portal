@@ -13,13 +13,13 @@ def build_tx_expected_filing_calendar(
     cycle_year: int,
     *,
     active_committee_ns_ids: Sequence[str],
-    max_committees: int = 500,
+    max_committees: int | None = None,
 ) -> list[ExpectedFilingRule]:
     """
     Generate Texas Ethics Commission statutory semiannual deadlines (Jan 15 & Jul 15)
     for active TX committees, with a 24-hour export-lag grace window.
     """
-    selected = list(active_committee_ns_ids)[:max_committees]
+    selected = list(active_committee_ns_ids)[:max_committees] if max_committees else list(active_committee_ns_ids)
     deadlines: list[tuple[str, date, date, datetime, str]] = [
         (
             "semiannual",

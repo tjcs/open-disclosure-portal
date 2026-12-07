@@ -117,9 +117,34 @@ def detect_missing_late_filers(
               ef.expected_id, ef.committee_ns_id, ef.report_family, ef.filing_year,
               ef.period_start, ef.period_end, ef.due_at, ef.export_lag_grace_hours,
               ef.observed_logical_report_id, ef.status,
-              c.name AS committee_name, c.city, c.state, c.official_url
+              c.name AS committee_name, c.city, c.state, c.official_url,
+              obs.logical_report_id AS matched_logical_report_id,
+              obs.filed_at AS matched_filed_at
             FROM expected_filings ef
             INNER JOIN committees c ON c.committee_ns_id = ef.committee_ns_id
+            LEFT JOIN LATERAL (
+              SELECT
+                lr.logical_report_id,
+                COALESCE(rv.agency_filed_at, rv.first_seen_at) AS filed_at
+              FROM logical_reports lr
+              INNER JOIN report_versions rv ON rv.logical_report_id = lr.logical_report_id
+              INNER JOIN release_watermarks rw ON rw.release_id = rv.release_id
+              WHERE lr.source_system = ef.source_system
+                AND lr.committee_ns_id = ef.committee_ns_id
+                AND lr.report_family = ef.report_family
+                AND (
+                  lr.filing_year = ef.filing_year
+                  OR (
+                    ef.period_start IS NOT NULL AND ef.period_end IS NOT NULL
+                    AND lr.period_start IS NOT NULL AND lr.period_end IS NOT NULL
+                    AND lr.period_start <= ef.period_end AND ef.period_start <= lr.period_end
+                  )
+                )
+                AND rw.status = 'published'
+                AND NOT rv.is_rolled_back
+              ORDER BY COALESCE(rv.agency_filed_at, rv.first_seen_at) ASC
+              LIMIT 1
+            ) obs ON TRUE
             WHERE ef.source_system = %s
               AND NOT EXISTS (
                 SELECT 1
@@ -144,49 +169,10 @@ def detect_missing_late_filers(
         grace_hours = int(row["export_lag_grace_hours"])
         grace_deadline = due_at + timedelta(hours=grace_hours)
 
-        # Look for observed active report matching committee + report_family + year (or overlapping period)
-        with conn.cursor() as cur:
-            cur.execute(
-                """
-                SELECT
-                  lr.logical_report_id,
-                  COALESCE(rv.agency_filed_at, rv.first_seen_at) AS filed_at
-                FROM logical_reports lr
-                INNER JOIN report_versions rv ON rv.logical_report_id = lr.logical_report_id
-                INNER JOIN release_watermarks rw ON rw.release_id = rv.release_id
-                WHERE lr.source_system = %s
-                  AND lr.committee_ns_id = %s
-                  AND lr.report_family = %s
-                  AND (
-                    lr.filing_year = %s
-                    OR (
-                      %s::date IS NOT NULL AND %s::date IS NOT NULL
-                      AND lr.period_start IS NOT NULL AND lr.period_end IS NOT NULL
-                      AND lr.period_start <= %s::date AND %s::date <= lr.period_end
-                    )
-                  )
-                  AND rw.status = 'published'
-                  AND NOT rv.is_rolled_back
-                ORDER BY COALESCE(rv.agency_filed_at, rv.first_seen_at) ASC
-                LIMIT 1;
-                """,
-                (
-                    source_system,
-                    row["committee_ns_id"],
-                    row["report_family"],
-                    row["filing_year"],
-                    row["period_start"],
-                    row["period_end"],
-                    row["period_end"],
-                    row["period_start"],
-                ),
-            )
-            observed = cur.fetchone()
-
-        if observed is not None:
-            filed_at: datetime = observed["filed_at"]
+        if row["matched_logical_report_id"] is not None:
+            filed_at: datetime = row["matched_filed_at"]
             new_status = "filed_on_time" if filed_at <= due_at else "filed_late"
-            obs_lr_id = observed["logical_report_id"]
+            obs_lr_id: str | None = row["matched_logical_report_id"]
         else:
             obs_lr_id = None
             if now_ts > grace_deadline:
@@ -402,12 +388,15 @@ def run_all_detectors(
             with conn.cursor() as cur:
                 cur.execute(
                     """
-                    SELECT committee_ns_id
-                    FROM committees
-                    WHERE source_system = %s
-                      AND is_active
-                    ORDER BY committee_ns_id
-                    LIMIT 250;
+                    SELECT DISTINCT c.committee_ns_id
+                    FROM committees c
+                    WHERE c.source_system = %s
+                      AND c.is_active
+                      AND EXISTS (
+                        SELECT 1 FROM logical_reports lr
+                        WHERE lr.committee_ns_id = c.committee_ns_id
+                      )
+                    ORDER BY c.committee_ns_id;
                     """,
                     (source_system,),
                 )

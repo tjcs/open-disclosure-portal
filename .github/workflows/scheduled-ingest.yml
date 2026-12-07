@@ -34,19 +34,19 @@ on:
         default: "2026"
         type: string
       tx_limit_reports:
-        description: "Optional report cap for TX TEC verified run (blank = full cycle)"
+        description: "Optional report cap for TX TEC verified run (blank = full 2026 cycle)"
         required: false
-        default: "2000"
+        default: ""
         type: string
       wa_limit_reports:
-        description: "Optional report cap for WA PDC verified run (blank = full cycle)"
+        description: "Optional report cap for WA PDC verified run (blank = full 2026 cycle)"
         required: false
-        default: "1500"
+        default: ""
         type: string
       ca_limit_reports:
-        description: "Optional report cap for CA CAL-ACCESS verified run (blank = full cycle)"
+        description: "Optional report cap for CA CAL-ACCESS verified run (blank = full 2026 cycle)"
         required: false
-        default: "1500"
+        default: ""
         type: string
 
 concurrency:
@@ -88,9 +88,9 @@ jobs:
             echo "run_fast=true" >> "$GITHUB_OUTPUT"
             echo "source=all" >> "$GITHUB_OUTPUT"
             echo "year=2026" >> "$GITHUB_OUTPUT"
-            echo "tx_limit=2000" >> "$GITHUB_OUTPUT"
-            echo "wa_limit=1500" >> "$GITHUB_OUTPUT"
-            echo "ca_limit=1500" >> "$GITHUB_OUTPUT"
+            echo "tx_limit=" >> "$GITHUB_OUTPUT"
+            echo "wa_limit=" >> "$GITHUB_OUTPUT"
+            echo "ca_limit=" >> "$GITHUB_OUTPUT"
           else
             echo "run_verified=false" >> "$GITHUB_OUTPUT"
             echo "run_fast=true" >> "$GITHUB_OUTPUT"
