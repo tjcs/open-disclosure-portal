@@ -87,22 +87,44 @@ class WaPdcAdapter(StateAdapter):
 
     def fetch_filing_detail(self, agency_filing_id: str) -> ParsedReportBundle | None:
         """
-        Return rich cover-sheet bundle for Fast Tier (from O(1) cache populated by
-        fetch_recent_index) or Verified Tier prior-version backfill via Socrata 7qr9-q2c9.
+        Return rich cover-sheet + line-item bundle for Fast Tier or Verified Tier prior-version
+        backfill. When called for superseded/amended reports via backfill, fetches full original
+        line items from `my.pdc.wa.gov/public/service/reports/{id}/userdata` at <= 1 req/s.
         """
         rno = agency_filing_id.strip()
         if not rno:
             return None
 
         cached = self._recent_row_cache.get(rno)
+        ud_cache = self.data_dir / self.source_system / str(self._last_cycle_year) / "userdata_cache"
         if cached is not None:
-            bundle, _ = build_wa_report_bundle_from_row(cached, tier="fast")
+            ud = (
+                self.client.fetch_report_userdata(rno, cache_dir=ud_cache)
+                if cached.get("origin") in ("C3", "C4")
+                and (cached.get("amends_report") or cached.get("amended_by_report"))
+                else None
+            )
+            bundle, _ = build_wa_report_bundle_from_row(
+                cached,
+                userdata_payload=ud,
+                tier="fast",
+            )
             return bundle
 
         rows = self.client.fetch_reports_by_numbers([rno])
         if not rows:
             return None
-        bundle, q_reason = build_wa_report_bundle_from_row(rows[0], tier="verified")
+        row = rows[0]
+        ud = (
+            self.client.fetch_report_userdata(rno, cache_dir=ud_cache)
+            if row.get("origin") in ("C3", "C4")
+            else None
+        )
+        bundle, q_reason = build_wa_report_bundle_from_row(
+            row,
+            userdata_payload=ud,
+            tier="verified",
+        )
         if q_reason:
             return None
         return bundle
@@ -158,7 +180,9 @@ class WaPdcAdapter(StateAdapter):
             cycle_year=self._last_cycle_year,
         )
         self._active_committee_ns_ids = [
-            c.committee_ns_id for c in batch.committees if c.is_active
+            c.committee_ns_id
+            for c in batch.committees
+            if c.is_active and not (c.account_type_code or "").endswith(":mini")
         ]
         return batch
 
@@ -186,21 +210,23 @@ class WaPdcAdapter(StateAdapter):
                     "reports. Out-of-state committees filing C-5 reports and federal FEC committees "
                     "are tracked separately outside C-3/C-4/C-6 datasets."
                 ),
-                statutory_citation="RCW 42.17A.205; WAC 390-16-105",
+                statutory_citation="RCW 29B.25.020 (formerly RCW 42.17A.205); WAC 390-16-105",
                 applies_to="committees",
             ),
             CoverageExclusion(
                 source_system=self.source_system,
                 code="wa_pdc_c3_cash_receipts_and_debt_payments",
-                title="C-4 Cash Receipts Itemized on C-3; Debt Payments & Superseded Lines Omitted in Socrata",
+                title="C-4 Cash Receipts Itemized on C-3; Superseded Line Items Restored via PDC Userdata",
                 description=(
                     "Washington PDC itemizes cash contributions on Form C-3 deposit notices (linked "
                     "to covering C-4 periodic reports via covered_by_report_id) while C-4 reports "
-                    "itemize in-kind receipts (Schedule B.1) and expenditures. Socrata omits Schedule B "
-                    "debt payment rows (D-PYMT) from tijg-9zyp to avoid double-counting debt, and omits "
-                    "line items for superseded reports while preserving exact original cover totals."
+                    "itemize in-kind receipts (Schedule B.1) and expenditures. Because kv7h-kjye and "
+                    "tijg-9zyp remove rows once a report is amended, superseded C-3/C-4 line items are "
+                    "restored from my.pdc.wa.gov/public/service/reports/{id}/userdata (<= 1 req/s). "
+                    "PDC Condition of Release: lists of individuals may not be used for commercial "
+                    "purposes (RCW 42.56.070(9); AGO 1975 No. 15)."
                 ),
-                statutory_citation="RCW 42.17A.235-.240; data.wa.gov datasets 7qr9-q2c9, kv7h-kjye, tijg-9zyp",
+                statutory_citation="RCW 29B.25.090 (formerly RCW 42.17A.235); RCW 42.56.070(9)",
                 applies_to="reconciliation",
             ),
             CoverageExclusion(

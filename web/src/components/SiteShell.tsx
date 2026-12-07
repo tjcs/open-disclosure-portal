@@ -16,7 +16,7 @@ export function SiteShell({ children }: { children: ReactNode }) {
             </Link>
             <span className="brand-subtitle">
               Multi-State Reference Public Disclosure Portal &amp; Newsroom Filing
-              Tracker (MA &middot; TX &middot; WA &middot; CA)
+              Tracker (MA &middot; TX &middot; WA &middot; CA &middot; NY)
             </span>
           </div>
 
@@ -72,13 +72,21 @@ export function SiteShell({ children }: { children: ReactNode }) {
             >
               Washington PDC
             </a>
-            , and{" "}
+            ,{" "}
             <a
               href="https://cal-access.sos.ca.gov/Campaign/"
               target="_blank"
               rel="noopener noreferrer"
             >
               California SOS CAL-ACCESS
+            </a>
+            , and{" "}
+            <a
+              href="https://data.ny.gov/d/e9ss-239a"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              New York NYSBOE Open Data
             </a>
             .
           </div>

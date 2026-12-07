@@ -310,14 +310,22 @@ def detect_targeted_ies(
     *,
     source_system: str,
     queue_alerts: bool = True,
+    alert_limit: int = 2000,
 ) -> tuple[int, int]:
     """
-    Query allowlisted v_targeted_ies (schedule='ie_misc' or tx_code='315')
-    and queue deduplicated targeted_ie alerts.
+    Query allowlisted v_targeted_ies and queue deduplicated targeted_ie alerts
+    (capped to the newest `alert_limit` rows so full-cycle 1M+ IE states stay fast).
     Returns (targeted_ies_count, alerts_created).
     """
     alerts_created = 0
     with conn.cursor() as cur:
+        cur.execute(
+            "SELECT count(*) AS cnt FROM v_targeted_ies WHERE source_system = %s;",
+            (source_system,),
+        )
+        total_count = int(cur.fetchone()["cnt"])
+        if total_count == 0 or not queue_alerts:
+            return total_count, 0
         cur.execute(
             """
             SELECT
@@ -327,13 +335,14 @@ def detect_targeted_ies(
               purpose_description, official_url
             FROM v_targeted_ies
             WHERE source_system = %s
-            ORDER BY tx_date DESC NULLS LAST, line_id DESC;
+            ORDER BY tx_date DESC NULLS LAST, line_id DESC
+            LIMIT %s;
             """,
-            (source_system,),
+            (source_system, max(1, alert_limit)),
         )
         rows = cur.fetchall()
 
-    if queue_alerts and rows:
+    if rows:
         pending_ie: list[dict[str, Any]] = []
         for row in rows:
             subject, body_text, body_html, content_hash = build_targeted_ie_alert_copy(
@@ -365,7 +374,7 @@ def detect_targeted_ies(
             conn, source_system=source_system, alerts=pending_ie
         )
 
-    return len(rows), alerts_created
+    return total_count, alerts_created
 
 
 def run_all_detectors(
@@ -392,6 +401,7 @@ def run_all_detectors(
                     FROM committees c
                     WHERE c.source_system = %s
                       AND c.is_active
+                      AND COALESCE(c.account_type_code, '') NOT LIKE '%%:mini'
                       AND EXISTS (
                         SELECT 1 FROM logical_reports lr
                         WHERE lr.committee_ns_id = c.committee_ns_id

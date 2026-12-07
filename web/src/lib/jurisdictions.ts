@@ -55,6 +55,17 @@ export const JURISDICTIONS: Record<string, JurisdictionMeta> = {
     profileLinkLabel: "CAL-ACCESS Profile",
     filingLinkLabel: "Official CAL-ACCESS Filing",
   },
+  ny_nysboe: {
+    sourceSystem: "ny_nysboe",
+    stateCode: "NY",
+    stateName: "New York",
+    agencyShort: "NYSBOE",
+    agencyFull: "New York State Board of Elections (Open Data)",
+    filerIdPrefix: "NY Filer #",
+    officialHomeUrl: "https://publicreporting.elections.ny.gov/CandidateCommitteeDisclosure/CandidateCommitteeDisclosure",
+    profileLinkLabel: "NYSBOE Dataset",
+    filingLinkLabel: "Official NYSBOE Portal",
+  },
 };
 
 export const SUPPORTED_SOURCES = [
@@ -62,6 +73,7 @@ export const SUPPORTED_SOURCES = [
   "tx_tec",
   "wa_pdc",
   "ca_calaccess",
+  "ny_nysboe",
 ] as const;
 
 export function normalizeSourceParam(raw?: string | null): string {
@@ -70,6 +82,7 @@ export function normalizeSourceParam(raw?: string | null): string {
   if (cleaned === "tx_tec" || cleaned === "tx") return "tx_tec";
   if (cleaned === "wa_pdc" || cleaned === "wa") return "wa_pdc";
   if (cleaned === "ca_calaccess" || cleaned === "ca") return "ca_calaccess";
+  if (cleaned === "ny_nysboe" || cleaned === "ny") return "ny_nysboe";
   return "";
 }
 

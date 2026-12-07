@@ -41,6 +41,11 @@ WA_REQUIRED_FIELDS: dict[str, tuple[str, ...]] = {
         "origin",
         "sponsor_name",
     ),
+    "loans": (
+        "id",
+        "report_number",
+        "amount",
+    ),
 }
 
 WA_ROLE_TO_SCHEDULE: dict[str, str | None] = {
@@ -49,6 +54,8 @@ WA_ROLE_TO_SCHEDULE: dict[str, str | None] = {
     "contribs": "receipts",
     "expend": "expenditures",
     "ies": "ie_misc",
+    "loans": "loans",
+    "userdata": None,
 }
 
 
@@ -88,6 +95,29 @@ def validate_wa_json_schema(file_role: str, file_path: Path) -> SchemaValidation
             observed_columns=[],
             row_count=0,
             errors=[f"Invalid JSON in WA PDC file '{file_path.name}': {exc}"],
+        )
+
+    if file_role == "userdata":
+        if not isinstance(raw, dict):
+            return SchemaValidationResult(
+                file_role=file_role,
+                file_path=file_path,
+                is_valid=False,
+                schedule=schedule,
+                expected_columns=[],
+                observed_columns=[],
+                row_count=0,
+                errors=[f"Expected JSON object map for WA PDC 'userdata', got {type(raw).__name__}"],
+            )
+        return SchemaValidationResult(
+            file_role=file_role,
+            file_path=file_path,
+            is_valid=True,
+            schedule=schedule,
+            expected_columns=[],
+            observed_columns=["user_data", "metadata", "version"],
+            row_count=len(raw),
+            errors=[],
         )
 
     if not isinstance(raw, list):

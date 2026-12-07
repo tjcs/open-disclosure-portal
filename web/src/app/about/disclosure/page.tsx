@@ -112,15 +112,22 @@ export default async function DisclosureAboutPage() {
           </li>
           <li>
             <strong>Washington PDC Coverage Exclusions:</strong> Mini-reporting
-            committees (raising/spending &le; $7,000 under RCW 42.17A.205),
-            out-of-state Form C-5 filers, and federal FEC committees are outside
-            the C-3/C-4/C-6 datasets. Form C-4 cash receipts are itemized on
-            separate Form C-3 deposit notices (linked via{" "}
-            <code>covered_by_report_id</code>); Socrata omits Schedule B debt
-            payment rows (<code>D-PYMT</code>) from <code>tijg-9zyp</code> and
-            omits line items on superseded versions while preserving exact
-            original cover totals. Form C-6.3 targeted-entity rows are marked as
-            subitems so expenditure totals are never double-counted.
+            committees (raising/spending &le; $7,000 under RCW 29B.25.020,
+            formerly RCW 42.17A.205), out-of-state Form C-5 filers, and federal
+            FEC committees are outside the C-3/C-4/C-6 datasets. Form C-4 cash
+            receipts are itemized on separate Form C-3 deposit notices (linked
+            via <code>covered_by_report_id</code>) and C-3 cash loans are merged
+            from <code>d2ig-r3q4</code>. Because Socrata{" "}
+            <code>kv7h-kjye</code> and <code>tijg-9zyp</code> remove line items
+            once a report is amended and omit <code>D-PYMT</code> debt payments,
+            superseded and discrepancy C-3/C-4 line items are restored from{" "}
+            <code>my.pdc.wa.gov/public/service/reports/&#123;id&#125;/userdata</code>{" "}
+            (&le; 1 req/s). Form C-6.3 targeted-entity rows are marked as
+            subitems so expenditure totals are never double-counted.{" "}
+            <em>
+              PDC Condition of Release: lists of individuals may not be used for
+              commercial purposes (RCW 42.56.070(9); AGO 1975 No. 15).
+            </em>
           </li>
           <li>
             <strong>California SOS CAL-ACCESS Coverage Exclusions:</strong>{" "}
@@ -131,6 +138,20 @@ export default async function DisclosureAboutPage() {
             Schedule G (subvendor payments), and <code>MEMO_CODE=&apos;X&apos;</code>{" "}
             entries are excluded from cover sums to prevent double counting while
             preserving Schedule D and Form 496 24-hour independent expenditures.
+          </li>
+          <li>
+            <strong>New York NYSBOE Coverage Exclusions:</strong> Official NY
+            State Open Data (<code>data.ny.gov</code> datasets{" "}
+            <code>7x2g-h32p</code> &amp; <code>e9ss-239a</code>) publishes all
+            itemized and unitemized (<code>r_itemized=&apos;N&apos;</code>)
+            Schedules A&ndash;U without a separate cover-sheet totals file;
+            period raised and spent totals are deterministically derived from
+            Schedules A&ndash;U (excluding Schedule O LLC/subcontractor
+            attributions, Schedule R candidate allocations, and I/J/K/N
+            loan/liability balance schedules), and <code>cash_on_hand</code> is
+            omitted rather than estimated. State PCFB public matching funds
+            (Schedules S/T/U) are included; NYC Campaign Finance Board local
+            filings and federal FEC committees are tracked separately.
           </li>
         </ul>
         <p className="small" style={{ marginBottom: 0 }}>

@@ -20,7 +20,7 @@ export function SearchBar({
           type="search"
           className="input"
           defaultValue={initialQuery}
-          placeholder="e.g., Boston, Austin, Seattle, Sacramento, candidate, or filing ID"
+          placeholder="e.g., Boston, Austin, Seattle, Sacramento, Albany, candidate, or filing ID"
           autoComplete="off"
         />
       </div>
@@ -32,11 +32,12 @@ export function SearchBar({
           className="select"
           defaultValue={initialSource}
         >
-          <option value="">All States (MA, TX, WA, CA)</option>
+          <option value="">All States (MA, TX, WA, CA, NY)</option>
           <option value="ma_ocpf">Massachusetts (OCPF)</option>
           <option value="tx_tec">Texas (TEC)</option>
           <option value="wa_pdc">Washington (PDC)</option>
           <option value="ca_calaccess">California (CAL-ACCESS)</option>
+          <option value="ny_nysboe">New York (NYSBOE)</option>
         </select>
       </div>
       <button type="submit" className="btn btn-primary">

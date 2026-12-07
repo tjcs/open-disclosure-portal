@@ -592,3 +592,394 @@ def test_wa_fast_tier_stub_parsing() -> None:
     assert stub.is_amendment is True
     assert stub.raised_cents == 123456
     assert stub.spent_cents == 78901
+
+
+def test_wa_userdata_superseded_chain_110404964_to_110404965(
+    tmp_path: Path,
+    db_conn: psycopg.Connection,
+    portal_conn: psycopg.Connection,
+) -> None:
+    """
+    Verify superseded-line-item recovery via PDC /public/service/reports/{id}/userdata on the real
+    WA amendment chain 110404964 -> 110404965 (+$0.10 misc receipt; cash on hand $1,495.65 -> $1,495.75).
+    """
+    snap_dir = tmp_path / "wa_chain_110404964"
+    snap_dir.mkdir(parents=True, exist_ok=True)
+
+    meta_110404964 = {
+        "sums": {
+            "receipts": {
+                "previous_receipts": {"line_item": 1, "amount": 2060.65, "date": "2026-11-30", "count": None},
+                "cash_receipts": {"line_item": 2, "amount": 0, "date": "2026-11-30", "count": 0},
+                "inkind_receipts": {"line_item": 3, "amount": 0, "date": "2026-11-30", "count": 0},
+                "total_receipts": {"line_item": 4, "amount": 0, "date": "2026-11-30", "count": None},
+            },
+            "expenditures": {
+                "previous_expenditures": {"line_item": 10, "amount": 510, "date": "2026-11-30", "count": None},
+                "cash_expenditures": {"line_item": 11, "amount": 55, "date": "2026-11-30", "count": 0},
+                "credit_expenditures": {"line_item": "11.1", "amount": 0, "date": "2026-11-30", "count": 0},
+                "inkind_expenditures": {"line_item": 12, "amount": 0, "date": "2026-11-30", "count": 0},
+                "total_expenditures": {"line_item": 13, "amount": 55, "date": "2026-11-30", "count": None},
+            },
+            "cash_summary": {
+                "cash_on_hand": {"line_item": 18, "amount": 1495.65, "date": "2026-11-30", "count": None},
+                "liabilities": {"line_item": 19, "amount": 0, "date": "2026-11-30", "count": None},
+                "balance": {"line_item": 20, "amount": 1495.65, "date": "2026-11-30", "count": None},
+            },
+        }
+    }
+    meta_110404965 = {
+        "sums": {
+            "receipts": {
+                "previous_receipts": {"line_item": 1, "amount": 2060.65, "date": "2026-11-30", "count": None},
+                "cash_receipts": {"line_item": 2, "amount": 0.1, "date": "2026-11-30", "count": 1},
+                "inkind_receipts": {"line_item": 3, "amount": 0, "date": "2026-11-30", "count": 0},
+                "total_receipts": {"line_item": 4, "amount": 0.1, "date": "2026-11-30", "count": None},
+            },
+            "expenditures": {
+                "previous_expenditures": {"line_item": 10, "amount": 510, "date": "2026-11-30", "count": None},
+                "cash_expenditures": {"line_item": 11, "amount": 55, "date": "2026-11-30", "count": 0},
+                "credit_expenditures": {"line_item": "11.1", "amount": 0, "date": "2026-11-30", "count": 0},
+                "inkind_expenditures": {"line_item": 12, "amount": 0, "date": "2026-11-30", "count": 0},
+                "total_expenditures": {"line_item": 13, "amount": 55, "date": "2026-11-30", "count": None},
+            },
+            "cash_summary": {
+                "cash_on_hand": {"line_item": 18, "amount": 1495.75, "date": "2026-11-30", "count": None},
+                "liabilities": {"line_item": 19, "amount": 0, "date": "2026-11-30", "count": None},
+                "balance": {"line_item": 20, "amount": 1495.75, "date": "2026-11-30", "count": None},
+            },
+        }
+    }
+
+    committees = [
+        {
+            "committee_id": "41284",
+            "filer_id": "TANKD  266",
+            "filer_name": 'Donnell "Tank" Tanksley',
+            "election_year": "2027",
+            "filer_type": "CA",
+            "reporting_option": "full",
+            "office": "COUNTY SHERIFF",
+            "jurisdiction": "WHATCOM CO",
+            "committee_address": "888 Private Sheriff Ln",
+            "committee_city": "Bellingham",
+            "committee_state": "WA",
+            "committee_zip": "98228",
+            "receipt_date": "2026-06-01T00:00:00.000",
+        },
+        {
+            "committee_id": "49999",
+            "filer_id": "MINI-999",
+            "filer_name": "Mini Reporting Candidate",
+            "election_year": "2027",
+            "filer_type": "CA",
+            "reporting_option": "mini",
+            "committee_city": "Olympia",
+            "committee_state": "WA",
+        },
+    ]
+    reports = [
+        {
+            "report_number": "110404964",
+            "amended_by_report": "110404965",
+            "origin": "C4",
+            "committee_id": "41284",
+            "filer_id": "TANKD  266",
+            "election_year": "2027",
+            "type": "Candidate",
+            "filer_name": 'Donnell "Tank" Tanksley',
+            "receipt_date": "2026-12-06T18:54:24.000",
+            "report_from": "2026-11-01T00:00:00.000",
+            "report_through": "2026-11-30T00:00:00.000",
+            "metadata": json.dumps(meta_110404964),
+        },
+        {
+            "report_number": "110404965",
+            "amends_report": "110404964",
+            "origin": "C4",
+            "committee_id": "41284",
+            "filer_id": "TANKD  266",
+            "election_year": "2027",
+            "type": "Candidate",
+            "filer_name": 'Donnell "Tank" Tanksley',
+            "receipt_date": "2026-12-06T18:55:52.000",
+            "report_from": "2026-11-01T00:00:00.000",
+            "report_through": "2026-11-30T00:00:00.000",
+            "metadata": json.dumps(meta_110404965),
+        },
+    ]
+    # Simulate Socrata tijg-9zyp removing 110404964 rows once amended, keeping only active 110404965's row
+    expend = [
+        {
+            "id": "22000001",
+            "report_number": "110404965",
+            "origin": "A/GT50",
+            "amount": "55.00",
+            "expenditure_date": "2026-11-01T00:00:00.000",
+            "recipient_name": "EXPENSES OF $200.00 OR LESS",
+        }
+    ]
+    userdata = {
+        "110404964": {
+            "version": "1.1",
+            "metadata": meta_110404964,
+            "categorylist": [],
+            "user_data": {
+                "report_type": "c4",
+                "period_start": "2026-11-01",
+                "period_end": "2026-11-30",
+                "contacts": [
+                    {
+                        "contact_key": "7591446",
+                        "name": 'Donnell "Tank" Tanksley',
+                        "address": "777 Hidden Userdata Rd",
+                        "city": "Bellingham",
+                        "state": "WA",
+                    }
+                ],
+                "expenses": [],
+                "contributions_inkind": None,
+                "misc_receipts": None,
+                "sums": {
+                    "previous_receipts": {"amount": 2060.65},
+                    "previous_expenditures": {"amount": 510},
+                    "non_itemized_cash_expenses": {"date": "2026-11-01", "count": 1, "amount": 55},
+                    "non_itemized_credit_expenses": {"date": None, "count": 0, "amount": 0},
+                },
+            },
+        },
+        "110404965": {
+            "version": "1.1",
+            "metadata": meta_110404965,
+            "categorylist": [],
+            "user_data": {
+                "report_type": "c4",
+                "period_start": "2026-11-01",
+                "period_end": "2026-11-30",
+                "contacts": [],
+                "expenses": [],
+                "contributions_inkind": None,
+                "misc_receipts": [{"date": "2026-11-30", "amount": 0.1}],
+                "sums": {
+                    "previous_receipts": {"amount": 2060.65},
+                    "previous_expenditures": {"amount": 510},
+                    "non_itemized_cash_expenses": {"date": "2026-11-01", "count": 1, "amount": 55},
+                    "non_itemized_credit_expenses": {"date": None, "count": 0, "amount": 0},
+                },
+            },
+        },
+    }
+
+    for fname, data in (
+        ("committees.json", committees),
+        ("reports.json", reports),
+        ("contribs.json", []),
+        ("expend.json", expend),
+        ("ies.json", []),
+        ("loans.json", []),
+        ("userdata.json", userdata),
+    ):
+        (snap_dir / fname).write_text(json.dumps(data), encoding="utf-8")
+
+    adapter = WaPdcAdapter(local_dir_override=snap_dir)
+    try:
+        result = ingest_verified_from_adapter(
+            db_conn,
+            adapter,
+            cycle_year=2027,
+            data_dir=tmp_path / "data",
+            backfill_amendments=0,
+        )
+        db_conn.commit()
+        cal_rules = adapter.expected_filing_calendar(2027)
+    finally:
+        adapter.close()
+
+    assert result.status == "committed"
+    assert result.reports_ingested == 2
+
+    # Mini-reporting committee 49999 MUST be excluded from expected filing calendar
+    cal_committees = {rule.committee_ns_id for rule in cal_rules}
+    assert "wa_pdc:committee:41284" in cal_committees
+    assert "wa_pdc:committee:49999" not in cal_committees
+
+    summary = verify_reconciliation_invariants(db_conn, source_system="wa_pdc")
+    assert summary.our_bug_count == 0
+
+    with db_conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT agency_filing_id, logical_report_id, superseded_at,
+                   raised_cents, spent_cents, cash_on_hand_cents,
+                   reconciliation_status, excluded_schedules
+            FROM report_versions
+            WHERE agency_filing_id IN ('110404964', '110404965')
+            ORDER BY agency_filing_id;
+            """
+        )
+        rows = {r["agency_filing_id"]: r for r in cur.fetchall()}
+
+    v_old = rows["110404964"]
+    v_new = rows["110404965"]
+    assert v_old["logical_report_id"] == v_new["logical_report_id"]
+    assert v_old["superseded_at"] is not None
+    assert v_new["superseded_at"] is None
+    assert v_old["raised_cents"] == 0
+    assert v_new["raised_cents"] == 10  # +$0.10 receipt
+    assert v_old["spent_cents"] == 5500
+    assert v_new["spent_cents"] == 5500
+    assert v_old["cash_on_hand_cents"] == 149565  # $1,495.65
+    assert v_new["cash_on_hand_cents"] == 149575  # $1,495.75
+    assert "wa_superseded_lines_omitted_by_socrata" not in (v_old["excluded_schedules"] or [])
+    assert v_old["reconciliation_status"] == "matched"
+
+    # Both versions MUST have restored line items in v_allowlisted_lines_all for amendment diffs!
+    with portal_conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT rv.agency_filing_id, l.tx_code, l.amount_cents, l.direction, l.tx_date
+            FROM v_allowlisted_lines_all l
+            JOIN v_report_versions_history rv ON rv.version_id = l.version_id
+            WHERE rv.agency_filing_id IN ('110404964', '110404965')
+            ORDER BY rv.agency_filing_id, l.tx_code;
+            """
+        )
+        diff_lines = cur.fetchall()
+        cur.execute("SELECT * FROM v_committee_profiles WHERE source_system = 'wa_pdc';")
+        comm_dump = json.dumps(cur.fetchall(), default=str)
+
+    old_lines = [ln for ln in diff_lines if ln["agency_filing_id"] == "110404964"]
+    new_lines = [ln for ln in diff_lines if ln["agency_filing_id"] == "110404965"]
+    assert len(old_lines) == 1 and old_lines[0]["amount_cents"] == 5500
+    assert len(new_lines) == 2
+    assert any(ln["tx_code"] == "C3-DEP" and ln["amount_cents"] == 10 for ln in new_lines)
+    assert "888 Private Sheriff" not in comm_dump
+    assert "777 Hidden Userdata" not in comm_dump
+
+
+def test_wa_loans_d2ig_r3q4_and_creditor_key_userdata() -> None:
+    """Verify d2ig-r3q4 C-3 cash loans, C-3 personal_funds dedup, and C-4 creditor_key/D-PYMT userdata."""
+    c3_row = {
+        "report_number": "110403315",
+        "origin": "C3",
+        "committee_id": "41001",
+        "filer_id": "CASC-101",
+        "filer_name": "Friends of Maya Chen",
+        "election_year": "2026",
+        "receipt_date": "2026-11-13T00:00:00.000",
+        "report_from": "2026-03-02T00:00:00.000",
+        "report_through": "2026-03-02T00:00:00.000",
+        "metadata": json.dumps(
+            {
+                "sums": {
+                    "itemized_contributions": {"amount": 0},
+                    "small": {"amount": 0},
+                    "personal": {"amount": 55000},
+                    "anonymous": {"amount": 0},
+                    "loans": {"amount": 5000},
+                    "misc_auction": {"amount": 0},
+                }
+            }
+        ),
+    }
+    # 1. Socrata kv7h-kjye + d2ig-r3q4 cash loan -> exact $60,000 match!
+    bundle_c3, q1 = build_wa_report_bundle_from_row(
+        c3_row,
+        contrib_rows=[
+            {
+                "id": "c-pers",
+                "report_number": "110403315",
+                "origin": "C3",
+                "amount": "55000.00",
+                "cash_or_in_kind": "Cash",
+                "contributor_name": "Maya Chen",
+            }
+        ],
+        loan_rows=[
+            {
+                "id": "21838357",
+                "report_number": "110403315",
+                "origin": "L.1",
+                "transaction_type": "Received",
+                "cash_or_in_kind": "Cash",
+                "carry_forward_loan": "No",
+                "amount": "5000.00",
+                "lenders_name": "Maya Chen",
+                "lenders_address": "123 Secret Lender Ln",
+            }
+        ],
+        tier="verified",
+    )
+    assert q1 is None and bundle_c3 is not None
+    rec_c3 = reconcile_report(bundle_c3.version, bundle_c3.lines, logical_report=bundle_c3.logical_report)
+    assert rec_c3.reconciliation_status == "matched"
+    assert rec_c3.reconciliation_gap_class == "none"
+
+    # 2. Userdata C3 with personal_funds=True in misc AND sums.personal=55000 must NOT double-count!
+    ud_c3 = {
+        "user_data": {
+            "report_type": "c3",
+            "period_start": "2026-03-02",
+            "contacts": [{"contact_key": "7610522", "name": "Maya Chen"}],
+            "contributions": [],
+            "misc": [{"date": "2026-03-02", "amount": 55000, "contact_key": "7610522", "personal_funds": True}],
+            "loans": [{"date": "2026-03-02", "amount": 5000, "contact_key": "7610522"}],
+            "sums": {"small": {"amount": None}, "personal": {"amount": 55000}, "anonymous": {"amount": None}},
+        }
+    }
+    bundle_c3_ud, q2 = build_wa_report_bundle_from_row(c3_row, userdata_payload=ud_c3, tier="verified")
+    assert q2 is None and bundle_c3_ud is not None
+    rec_c3_ud = reconcile_report(
+        bundle_c3_ud.version, bundle_c3_ud.lines, logical_report=bundle_c3_ud.logical_report
+    )
+    assert rec_c3_ud.reconciliation_status == "matched"
+    assert rec_c3_ud.itemized_raised_sum_cents == 6000000
+
+    # 3. Userdata C4 with creditor_key credit expense + D-PYMT debt payment reconciles EXACT!
+    c4_row = {
+        "report_number": "110382689",
+        "origin": "C4",
+        "committee_id": "40725",
+        "filer_id": "KANGJ--354",
+        "filer_name": "Julie Kang",
+        "election_year": "2026",
+        "receipt_date": "2026-08-21T00:00:00.000",
+        "report_from": "2026-05-01T00:00:00.000",
+        "report_through": "2026-05-31T00:00:00.000",
+        "metadata": json.dumps(
+            {
+                "sums": {
+                    "receipts": {"cash_receipts": {"amount": 0}, "inkind_receipts": {"amount": 0}, "total_receipts": {"amount": 0}},
+                    "expenditures": {
+                        "cash_expenditures": {"amount": 1500.00, "count": 2},
+                        "credit_expenditures": {"amount": 2148.26, "count": 1},
+                        "inkind_expenditures": {"amount": 0, "count": 0},
+                        "total_expenditures": {"amount": 1500.00},
+                    },
+                    "cash_summary": {"cash_on_hand": {"amount": 10000}, "liabilities": {"amount": 2148.26}},
+                }
+            }
+        ),
+    }
+    ud_c4 = {
+        "user_data": {
+            "report_type": "c4",
+            "period_start": "2026-05-01",
+            "period_end": "2026-05-31",
+            "contacts": [
+                {"contact_key": "1", "name": "Overnight Printing"},
+                {"contact_key": "2", "name": "Argo Strategies"},
+            ],
+            "expenses": [
+                {"date": "2026-05-11", "amount": 2148.26, "category": "L", "contact_key": "1", "creditor_key": 1},
+                {"date": "2026-05-11", "amount": 1000.00, "category": "D-PYMT", "payment_category": "debt", "contact_key": "2"},
+                {"date": "2026-05-15", "amount": 500.00, "category": "M", "contact_key": "2"},
+            ],
+            "sums": {"non_itemized_cash_expenses": {"amount": 0}},
+        }
+    }
+    bundle_c4, q3 = build_wa_report_bundle_from_row(c4_row, userdata_payload=ud_c4, tier="verified")
+    assert q3 is None and bundle_c4 is not None
+    rec_c4 = reconcile_report(bundle_c4.version, bundle_c4.lines, logical_report=bundle_c4.logical_report)
+    assert rec_c4.reconciliation_status == "matched"
+    assert rec_c4.itemized_spent_sum_cents == 150000

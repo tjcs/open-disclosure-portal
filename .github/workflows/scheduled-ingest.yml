@@ -1,10 +1,10 @@
-name: Scheduled Multi-State Ingestion (MA, TX, WA, CA)
+name: Scheduled Multi-State Ingestion (MA, TX, WA, CA, NY)
 
 on:
   schedule:
-    # Nightly Verified Tier at 12:15 UTC (~7:15 AM ET, after MA OCPF, TX TEC, WA PDC, and CA CAL-ACCESS ~10:05 UTC updates)
+    # Nightly Verified Tier at 12:15 UTC (~7:15 AM ET, after MA, TX, WA, CA, and NY Open Data updates)
     - cron: "15 12 * * *"
-    # Fast Tier recent-filings poll every 30 minutes (MA OCPF + WA PDC)
+    # Fast Tier recent-filings poll every 30 minutes (MA OCPF + WA PDC + NY NYSBOE)
     - cron: "*/30 * * * *"
   workflow_dispatch:
     inputs:
@@ -28,6 +28,7 @@ on:
           - tx_tec
           - wa_pdc
           - ca_calaccess
+          - ny_nysboe
       cycle_year:
         description: "Cycle year to ingest"
         required: false
@@ -45,6 +46,11 @@ on:
         type: string
       ca_limit_reports:
         description: "Optional report cap for CA CAL-ACCESS verified run (blank = full 2026 cycle)"
+        required: false
+        default: ""
+        type: string
+      ny_limit_reports:
+        description: "Optional report cap for NY NYSBOE verified run (blank = full 2026 cycle)"
         required: false
         default: ""
         type: string
@@ -83,6 +89,7 @@ jobs:
             echo "tx_limit=${{ inputs.tx_limit_reports }}" >> "$GITHUB_OUTPUT"
             echo "wa_limit=${{ inputs.wa_limit_reports }}" >> "$GITHUB_OUTPUT"
             echo "ca_limit=${{ inputs.ca_limit_reports }}" >> "$GITHUB_OUTPUT"
+            echo "ny_limit=${{ inputs.ny_limit_reports }}" >> "$GITHUB_OUTPUT"
           elif [ "${{ github.event.schedule }}" = "15 12 * * *" ]; then
             echo "run_verified=true" >> "$GITHUB_OUTPUT"
             echo "run_fast=true" >> "$GITHUB_OUTPUT"
@@ -91,6 +98,7 @@ jobs:
             echo "tx_limit=" >> "$GITHUB_OUTPUT"
             echo "wa_limit=" >> "$GITHUB_OUTPUT"
             echo "ca_limit=" >> "$GITHUB_OUTPUT"
+            echo "ny_limit=" >> "$GITHUB_OUTPUT"
           else
             echo "run_verified=false" >> "$GITHUB_OUTPUT"
             echo "run_fast=true" >> "$GITHUB_OUTPUT"
@@ -99,7 +107,17 @@ jobs:
             echo "tx_limit=" >> "$GITHUB_OUTPUT"
             echo "wa_limit=" >> "$GITHUB_OUTPUT"
             echo "ca_limit=" >> "$GITHUB_OUTPUT"
+            echo "ny_limit=" >> "$GITHUB_OUTPUT"
           fi
+
+      - name: Restore WA PDC userdata disk cache
+        if: steps.mode.outputs.source == 'all' || steps.mode.outputs.source == 'wa_pdc'
+        uses: actions/cache@v4
+        with:
+          path: /tmp/odp-data/wa_pdc/*/userdata_cache
+          key: wa-userdata-cache-${{ steps.mode.outputs.year }}-${{ github.run_id }}
+          restore-keys: |
+            wa-userdata-cache-${{ steps.mode.outputs.year }}-
 
       - name: Ensure Neon migrations & odp_portal_ro grants
         run: .venv/bin/python -m db.migrate
@@ -135,6 +153,7 @@ jobs:
           fi
           .venv/bin/python -m odp.cli ingest --source wa_pdc --year "${{ steps.mode.outputs.year }}" --backfill-amendments 10 $EXTRA_ARGS | tee /tmp/cadence-wa-verified.json
           .venv/bin/python -m odp.cli run-detectors --source wa_pdc --year "${{ steps.mode.outputs.year }}" | tee /tmp/cadence-wa-detectors.json
+          rm -rf /tmp/odp-data/wa_pdc/*/wa_pdc_*_snapshot
 
       - name: Verified Tier — California SOS CAL-ACCESS
         if: steps.mode.outputs.run_verified == 'true' && (steps.mode.outputs.source == 'all' || steps.mode.outputs.source == 'ca_calaccess')
@@ -149,6 +168,19 @@ jobs:
           .venv/bin/python -m odp.cli run-detectors --source ca_calaccess --year "${{ steps.mode.outputs.year }}" | tee /tmp/cadence-ca-detectors.json
           rm -rf /tmp/odp-data/ca_calaccess
 
+      - name: Verified Tier — New York NYSBOE (data.ny.gov)
+        if: steps.mode.outputs.run_verified == 'true' && (steps.mode.outputs.source == 'all' || steps.mode.outputs.source == 'ny_nysboe')
+        shell: bash
+        run: |
+          set -euo pipefail
+          EXTRA_ARGS=""
+          if [ -n "${{ steps.mode.outputs.ny_limit }}" ]; then
+            EXTRA_ARGS="--limit-reports ${{ steps.mode.outputs.ny_limit }}"
+          fi
+          .venv/bin/python -m odp.cli ingest --source ny_nysboe --year "${{ steps.mode.outputs.year }}" --backfill-amendments 0 $EXTRA_ARGS | tee /tmp/cadence-ny-verified.json
+          .venv/bin/python -m odp.cli run-detectors --source ny_nysboe --year "${{ steps.mode.outputs.year }}" | tee /tmp/cadence-ny-detectors.json
+          rm -rf /tmp/odp-data/ny_nysboe
+
       - name: Fast Tier — Massachusetts OCPF recent poll
         if: steps.mode.outputs.run_fast == 'true' && (steps.mode.outputs.source == 'all' || steps.mode.outputs.source == 'ma_ocpf')
         shell: bash
@@ -162,6 +194,13 @@ jobs:
         run: |
           set -euo pipefail
           .venv/bin/python -m odp.cli poll-fast --source wa_pdc --limit 100 | tee /tmp/cadence-wa-fast.json
+
+      - name: Fast Tier — New York NYSBOE recent poll
+        if: steps.mode.outputs.run_fast == 'true' && (steps.mode.outputs.source == 'all' || steps.mode.outputs.source == 'ny_nysboe')
+        shell: bash
+        run: |
+          set -euo pipefail
+          .venv/bin/python -m odp.cli poll-fast --source ny_nysboe --limit 100 | tee /tmp/cadence-ny-fast.json
 
       - name: Verify reconciliation invariant (our_bug = 0)
         shell: bash

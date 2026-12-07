@@ -30,6 +30,7 @@ _BUILTIN_MODULE_MAP: dict[str, tuple[str, str]] = {
     "tx_tec": ("adapters.tx_tec", "TxTecAdapter"),
     "wa_pdc": ("adapters.wa_pdc", "WaPdcAdapter"),
     "ca_calaccess": ("adapters.ca_calaccess", "CaCalAccessAdapter"),
+    "ny_nysboe": ("adapters.ny_nysboe", "NyNysboeAdapter"),
 }
 
 

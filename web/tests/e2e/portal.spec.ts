@@ -128,7 +128,11 @@ test.describe("Open Disclosure Portal — Strictly Headless E2E & WCAG 2.1 AA", 
       page.getByRole("heading", { name: /Cover-Sheet Summary/i })
     ).toBeVisible();
     await expect(
-      page.locator('a[href*="ocpf.us"], a[href*="ethics.texas.gov"]').first()
+      page
+        .locator(
+          'a[href*="ocpf.us"], a[href*="ethics.texas.gov"], a[href*="pdc.wa.gov"], a[href*="cal-access.sos.ca.gov"], a[href*="elections.ny.gov"], a[href*="data.ny.gov"]'
+        )
+        .first()
     ).toBeVisible();
 
     // Watchlist button aria-pressed toggle round-trip
@@ -233,11 +237,11 @@ test.describe("Open Disclosure Portal — Strictly Headless E2E & WCAG 2.1 AA", 
     }
   });
 
-  test("multi-state jurisdiction filter tabs work across MA, TX, WA, and CA", async ({
+  test("multi-state jurisdiction filter tabs work across MA, TX, WA, CA, and NY", async ({
     page,
     request,
   }) => {
-    for (const src of ["ma_ocpf", "tx_tec", "wa_pdc", "ca_calaccess"]) {
+    for (const src of ["ma_ocpf", "tx_tec", "wa_pdc", "ca_calaccess", "ny_nysboe"]) {
       const res = await page.goto(`/?source=${src}`);
       expect(res?.status()).toBe(200);
       await assertWcagBaseline(page);

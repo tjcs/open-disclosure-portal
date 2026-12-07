@@ -6,6 +6,7 @@ const OPTIONS = [
   { value: "tx_tec", label: "Texas (TEC)" },
   { value: "wa_pdc", label: "Washington (PDC)" },
   { value: "ca_calaccess", label: "California (CAL-ACCESS)" },
+  { value: "ny_nysboe", label: "New York (NYSBOE)" },
 ] as const;
 
 export function JurisdictionTabs({

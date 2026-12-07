@@ -148,6 +148,18 @@ def apply_line_classification_rules(
                 is_subitem = True
                 is_excluded = True
 
+        # New York NYSBOE schedule accounting rules:
+        # - Schedule O (LLC/Partnership/Subcontractor attribution) & Schedule R (Candidate Expense Allocation)
+        #   are subitems of parent receipts/expenditures so cover sums never double-count
+        # - Schedules I/J/K/N (loans received, loan repayments, forgiven liabilities, outstanding liabilities)
+        #   are tracked in loans_cents/debts_cents outside operating receipts/expenditures
+        if eff_source == "ny_nysboe":
+            if line.tx_code in ("O", "R") or line.schedule in ("subvendor", "ie_direct"):
+                is_subitem = True
+                is_excluded = True
+            if line.tx_code in ("I", "J", "K", "N"):
+                is_excluded = True
+
         if is_subitem != line.is_subitem or is_excluded != line.is_excluded_from_cover:
             normalized.append(
                 line.model_copy(

@@ -222,6 +222,11 @@ def parse_wa_committee_row(row: dict[str, Any]) -> CommitteeDTO | None:
     office = clean_str(row.get("office"))
     district = clean_str(row.get("jurisdiction")) or clean_str(row.get("jurisdiction_county"))
     org_date = parse_wa_date(row.get("receipt_date")) or parse_wa_date(row.get("registered"))
+    reporting_opt = (clean_str(row.get("reporting_option")) or "").lower()
+    filer_type_code = clean_str(row.get("filer_type"))
+    acct_code = (
+        f"{filer_type_code or 'WA'}:{reporting_opt}" if reporting_opt in ("full", "mini") else filer_type_code
+    )
 
     # CRITICAL PRIVACY: isolate street address to raw_street_address only!
     return CommitteeDTO(
@@ -229,9 +234,9 @@ def parse_wa_committee_row(row: dict[str, Any]) -> CommitteeDTO | None:
         source_system=WA_SOURCE_SYSTEM,
         agency_filer_id=key_id,
         name=name,
-        account_type_code=clean_str(row.get("filer_type")),
+        account_type_code=acct_code,
         committee_type=map_wa_committee_type(
-            clean_str(row.get("filer_type")),
+            filer_type_code,
             clean_str(row.get("committee_category")) or clean_str(row.get("pac_type")),
         ),
         office_sought=office,
@@ -391,6 +396,44 @@ def _build_expend_line(row: dict[str, Any], version_id: str) -> ReportedLineDTO:
     )
 
 
+def _build_loan_line(row: dict[str, Any], version_id: str) -> ReportedLineDTO | None:
+    """Parse one WA PDC d2ig-r3q4 cash loan received (Schedule L.1) for a Form C-3 deposit notice."""
+    tt = (clean_str(row.get("transaction_type")) or "").lower()
+    coi = (clean_str(row.get("cash_or_in_kind")) or "").lower()
+    cf = (clean_str(row.get("carry_forward_loan")) or "").lower()
+    if tt != "received" or coi != "cash" or cf == "yes":
+        return None
+    item_id = clean_str(row.get("id")) or f"l-{row.get('report_number')}-{row.get('amount')}"
+    name = clean_str(row.get("lenders_name")) or clean_str(row.get("filer_name")) or "Unknown Lender"
+    # CRITICAL PRIVACY: lenders_address -> raw_street_address ONLY!
+    return ReportedLineDTO(
+        version_id=version_id,
+        source_system=WA_SOURCE_SYSTEM,
+        agency_item_id=f"l:{item_id}",
+        schedule="receipts",
+        tx_code="L.1",
+        tx_code_desc="Cash Loan Received",
+        tx_date=parse_wa_date(row.get("receipt_date")),
+        amount_cents=parse_wa_cents(row.get("amount")),
+        direction="in",
+        is_subitem=False,
+        is_excluded_from_cover=False,
+        participant_role="lender",
+        entity_kind=_infer_entity_kind(None, name),
+        participant_name=name,
+        reported_employer=clean_str(row.get("lenders_employer")),
+        reported_occupation=clean_str(row.get("lenders_occupation")),
+        city=clean_str(row.get("lenders_city")),
+        state=normalize_state(row.get("lenders_state")),
+        zip_code=(clean_str(row.get("lenders_zip")) or "")[:10] or None,
+        raw_street_address=clean_str(row.get("lenders_address")),
+        purpose_description=clean_str(row.get("description")) or clean_str(row.get("repayment_schedule")),
+        tender_type="Loan",
+        dataset_name="loans",
+        row_locator=f"d2ig-r3q4:{item_id}",
+    )
+
+
 def _build_c6_ie_lines(
     ie_rows: list[dict[str, Any]],
     version_id: str,
@@ -529,12 +572,390 @@ def _build_c6_ie_lines(
     return lines, cover_spent
 
 
+def _contact_fields(
+    contacts_by_key: dict[str, dict[str, Any]],
+    contact_key: Any,
+    fallback_name: str,
+) -> dict[str, Any]:
+    """Resolve allowlisted participant metadata + isolated raw_street_address from userdata contacts."""
+    c = contacts_by_key.get(str(contact_key)) if contact_key is not None else None
+    if not isinstance(c, dict):
+        return {
+            "name": fallback_name,
+            "first": None,
+            "last": None,
+            "city": None,
+            "state": None,
+            "zip": None,
+            "raw_street": None,
+            "employer": None,
+            "occupation": None,
+            "ctype": None,
+        }
+    name = clean_str(c.get("name"))
+    first = clean_str(c.get("first"))
+    last = clean_str(c.get("last"))
+    if not name:
+        name = " ".join(p for p in (first, last) if p) or fallback_name
+    emp_obj = c.get("employer") if isinstance(c.get("employer"), dict) else {}
+    return {
+        "name": name,
+        "first": first,
+        "last": last,
+        "city": clean_str(c.get("city")),
+        "state": normalize_state(c.get("state")),
+        "zip": (clean_str(c.get("postcode")) or "")[:10] or None,
+        "raw_street": clean_str(c.get("address")),  # ISOLATED — never exposed!
+        "employer": clean_str(emp_obj.get("name")),
+        "occupation": clean_str(emp_obj.get("occupation")),
+        "ctype": clean_str(c.get("contributor_type")),
+    }
+
+
+def parse_wa_userdata_lines(
+    userdata_payload: dict[str, Any],
+    *,
+    version_id: str,
+    origin: str,
+) -> list[ReportedLineDTO]:
+    """
+    Build canonical ReportedLineDTOs from a WA PDC `/public/service/reports/{id}/userdata` JSON payload.
+
+    Preserves complete line items for superseded C4 and C3 reports after kv7h-kjye / tijg-9zyp drop them.
+    """
+    ud = userdata_payload.get("user_data")
+    if not isinstance(ud, dict):
+        return []
+
+    contacts_by_key: dict[str, dict[str, Any]] = {}
+    for c in ud.get("contacts") or []:
+        if isinstance(c, dict) and c.get("contact_key") is not None:
+            contacts_by_key[str(c["contact_key"])] = c
+
+    lines: list[ReportedLineDTO] = []
+    origin_u = origin.upper()
+    ud_sums = ud.get("sums") if isinstance(ud.get("sums"), dict) else {}
+
+    if origin_u == "C4":
+        # 1. Itemized expenditures (cash + D-PYMT debt payments + credit expenditures)
+        for idx, exp in enumerate(ud.get("expenses") or []):
+            if not isinstance(exp, dict):
+                continue
+            cf = _contact_fields(contacts_by_key, exp.get("contact_key"), "Unknown Payee")
+            pay_cat = (clean_str(exp.get("payment_category")) or "").lower()
+            is_credit = pay_cat == "credit" or (exp.get("creditor_key") is not None)
+            cat = clean_str(exp.get("category")) or ("A/CREDIT" if is_credit else "A/GT50")
+            desc = clean_str(exp.get("description")) or clean_str(exp.get("category_description"))
+            lines.append(
+                ReportedLineDTO(
+                    version_id=version_id,
+                    source_system=WA_SOURCE_SYSTEM,
+                    agency_item_id=f"ud:exp:{idx}",
+                    schedule="expenditures",
+                    tx_code="A/CREDIT" if is_credit else cat,
+                    tx_code_desc=clean_str(exp.get("category_description")) or cat,
+                    tx_date=parse_wa_date(exp.get("date")),
+                    amount_cents=parse_wa_cents(exp.get("amount")),
+                    direction="out",
+                    is_subitem=False,
+                    is_excluded_from_cover=is_credit,
+                    participant_role="payee",
+                    entity_kind=_infer_entity_kind(cf["ctype"], cf["name"]),
+                    participant_name=cf["name"],
+                    participant_first_name=cf["first"],
+                    participant_last_name=cf["last"],
+                    city=cf["city"],
+                    state=cf["state"],
+                    zip_code=cf["zip"],
+                    raw_street_address=cf["raw_street"],
+                    purpose_description=desc,
+                    dataset_name="userdata",
+                    row_locator=f"userdata:expenses[{idx}]",
+                )
+            )
+
+        # 2. Non-itemized cash expenses (<= $200 aggregate, A/LE50)
+        non_item = ud_sums.get("non_itemized_cash_expenses") or ud_sums.get("expenses_under_50")
+        if isinstance(non_item, dict):
+            ni_cents = parse_wa_cents(non_item.get("amount"))
+            if ni_cents != 0:
+                lines.append(
+                    ReportedLineDTO(
+                        version_id=version_id,
+                        source_system=WA_SOURCE_SYSTEM,
+                        agency_item_id="ud:non_itemized_cash_expenses",
+                        schedule="expenditures",
+                        tx_code="A/LE50",
+                        tx_code_desc="Non-Itemized Cash Expenses",
+                        tx_date=parse_wa_date(non_item.get("date")) or parse_wa_date(ud.get("period_end")),
+                        amount_cents=ni_cents,
+                        direction="out",
+                        is_subitem=False,
+                        is_excluded_from_cover=False,
+                        participant_role="payee",
+                        entity_kind="organization",
+                        participant_name="EXPENSES OF $200.00 OR LESS",
+                        purpose_description="Non-itemized cash expenses (user_data.sums)",
+                        dataset_name="userdata",
+                        row_locator="userdata:sums.non_itemized_cash_expenses",
+                    )
+                )
+
+        # 3. Schedule B.1 In-Kind Contributions (counted on both Line 3 Receipts & Line 12 Expenditures in WA)
+        for idx, ik in enumerate(ud.get("contributions_inkind") or []):
+            if not isinstance(ik, dict):
+                continue
+            cf = _contact_fields(contacts_by_key, ik.get("contact_key"), "Unknown In-Kind Contributor")
+            amt = parse_wa_cents(ik.get("amount"))
+            tx_d = parse_wa_date(ik.get("date"))
+            desc = clean_str(ik.get("description"))
+            for dir_val, role_val, tag in (("in", "contributor", "ik_in"), ("out", "payee", "ik_out")):
+                lines.append(
+                    ReportedLineDTO(
+                        version_id=version_id,
+                        source_system=WA_SOURCE_SYSTEM,
+                        agency_item_id=f"ud:{tag}:{idx}",
+                        schedule="inkind",
+                        tx_code="B.1",
+                        tx_code_desc="In-kind",
+                        tx_date=tx_d,
+                        amount_cents=amt,
+                        direction=dir_val,
+                        is_subitem=False,
+                        is_excluded_from_cover=False,
+                        participant_role=role_val,
+                        entity_kind=_infer_entity_kind(cf["ctype"], cf["name"]),
+                        participant_name=cf["name"],
+                        participant_first_name=cf["first"],
+                        participant_last_name=cf["last"],
+                        reported_employer=cf["employer"],
+                        reported_occupation=cf["occupation"],
+                        city=cf["city"],
+                        state=cf["state"],
+                        zip_code=cf["zip"],
+                        raw_street_address=cf["raw_street"],
+                        purpose_description=desc,
+                        tender_type="In-kind",
+                        dataset_name="userdata",
+                        row_locator=f"userdata:contributions_inkind[{idx}]",
+                    )
+                )
+
+        # 4. Schedule A C-3 Deposit / Miscellaneous Receipt summaries (e.g. 110404965's $0.10 receipt!)
+        #    Marked is_subitem=True & is_excluded_from_cover=True so cash deposit summaries appear in
+        #    amendment diffs without double-counting itemized C3 reports or breaking B.1 reconciliation.
+        for idx, mr in enumerate(ud.get("misc_receipts") or []):
+            if not isinstance(mr, dict):
+                continue
+            amt = parse_wa_cents(mr.get("amount"))
+            if amt == 0:
+                continue
+            lines.append(
+                ReportedLineDTO(
+                    version_id=version_id,
+                    source_system=WA_SOURCE_SYSTEM,
+                    agency_item_id=f"ud:misc_rcpt:{idx}",
+                    schedule="receipts",
+                    tx_code="C3-DEP",
+                    tx_code_desc="C-3 Cash Deposit / Miscellaneous Receipt Summary",
+                    tx_date=parse_wa_date(mr.get("date")),
+                    amount_cents=amt,
+                    direction="in",
+                    is_subitem=True,
+                    is_excluded_from_cover=True,
+                    participant_role="contributor",
+                    entity_kind="unknown",
+                    participant_name=clean_str(mr.get("description")) or "Cash Deposit / Miscellaneous Receipt (C-3)",
+                    purpose_description="Deposit/misc receipt entry on Form C-4 Schedule A (user_data.misc_receipts)",
+                    tender_type="Cash",
+                    dataset_name="userdata",
+                    row_locator=f"userdata:misc_receipts[{idx}]",
+                )
+            )
+
+    elif origin_u == "C3":
+        # 1. Itemized contributions
+        for idx, ct in enumerate(ud.get("contributions") or []):
+            if not isinstance(ct, dict):
+                continue
+            cf = _contact_fields(contacts_by_key, ct.get("contact_key"), "Unknown Contributor")
+            lines.append(
+                ReportedLineDTO(
+                    version_id=version_id,
+                    source_system=WA_SOURCE_SYSTEM,
+                    agency_item_id=f"ud:c3_contrib:{idx}",
+                    schedule="receipts",
+                    tx_code="C3",
+                    tx_code_desc="Cash",
+                    tx_date=parse_wa_date(ct.get("date")) or parse_wa_date(ud.get("period_start")),
+                    amount_cents=parse_wa_cents(ct.get("amount")),
+                    direction="in",
+                    is_subitem=False,
+                    is_excluded_from_cover=False,
+                    participant_role="contributor",
+                    entity_kind=_infer_entity_kind(cf["ctype"], cf["name"]),
+                    participant_name=cf["name"],
+                    participant_first_name=cf["first"],
+                    participant_last_name=cf["last"],
+                    reported_employer=cf["employer"],
+                    reported_occupation=cf["occupation"],
+                    city=cf["city"],
+                    state=cf["state"],
+                    zip_code=cf["zip"],
+                    raw_street_address=cf["raw_street"],
+                    purpose_description=clean_str(ct.get("description")),
+                    tender_type="Cash",
+                    dataset_name="userdata",
+                    row_locator=f"userdata:contributions[{idx}]",
+                )
+            )
+
+        # 2. Miscellaneous receipts (bank interest, refunds, itemized personal funds, etc.)
+        misc_personal_cents = 0
+        for idx, ms in enumerate(ud.get("misc") or []):
+            if not isinstance(ms, dict):
+                continue
+            cf = _contact_fields(contacts_by_key, ms.get("contact_key"), "Miscellaneous Receipt")
+            ms_amt = parse_wa_cents(ms.get("amount"))
+            is_pers = bool(ms.get("personal_funds"))
+            if is_pers:
+                misc_personal_cents += ms_amt
+            lines.append(
+                ReportedLineDTO(
+                    version_id=version_id,
+                    source_system=WA_SOURCE_SYSTEM,
+                    agency_item_id=f"ud:c3_misc:{idx}",
+                    schedule="receipts",
+                    tx_code="PERSONAL" if is_pers else "MISC",
+                    tx_code_desc="Candidate Personal Funds" if is_pers else "Miscellaneous Receipt",
+                    tx_date=parse_wa_date(ms.get("date")) or parse_wa_date(ud.get("period_start")),
+                    amount_cents=ms_amt,
+                    direction="in",
+                    is_subitem=False,
+                    is_excluded_from_cover=False,
+                    participant_role="contributor",
+                    entity_kind=_infer_entity_kind(cf["ctype"], cf["name"]),
+                    participant_name=cf["name"],
+                    city=cf["city"],
+                    state=cf["state"],
+                    zip_code=cf["zip"],
+                    raw_street_address=cf["raw_street"],
+                    purpose_description=clean_str(ms.get("description")),
+                    tender_type="Cash",
+                    dataset_name="userdata",
+                    row_locator=f"userdata:misc[{idx}]",
+                )
+            )
+
+        # 3. Cash loans received
+        for idx, ln in enumerate(ud.get("loans") or []):
+            if not isinstance(ln, dict):
+                continue
+            cf = _contact_fields(contacts_by_key, ln.get("contact_key"), "Unknown Lender")
+            lines.append(
+                ReportedLineDTO(
+                    version_id=version_id,
+                    source_system=WA_SOURCE_SYSTEM,
+                    agency_item_id=f"ud:c3_loan:{idx}",
+                    schedule="receipts",
+                    tx_code="L.1",
+                    tx_code_desc="Loan Received",
+                    tx_date=parse_wa_date(ln.get("date")) or parse_wa_date(ud.get("period_start")),
+                    amount_cents=parse_wa_cents(ln.get("amount")),
+                    direction="in",
+                    is_subitem=False,
+                    is_excluded_from_cover=False,
+                    participant_role="lender",
+                    entity_kind=_infer_entity_kind(cf["ctype"], cf["name"]),
+                    participant_name=cf["name"],
+                    city=cf["city"],
+                    state=cf["state"],
+                    zip_code=cf["zip"],
+                    raw_street_address=cf["raw_street"],
+                    purpose_description=clean_str(ln.get("description")),
+                    tender_type="Loan",
+                    dataset_name="userdata",
+                    row_locator=f"userdata:loans[{idx}]",
+                )
+            )
+
+        # 4. Auctions
+        for idx, auc in enumerate(ud.get("auctions") or []):
+            if not isinstance(auc, dict):
+                continue
+            for i_idx, item in enumerate(auc.get("items") or []):
+                if not isinstance(item, dict):
+                    continue
+                amt = parse_wa_cents(item.get("sale_amount") or item.get("amount"))
+                if amt == 0:
+                    continue
+                lines.append(
+                    ReportedLineDTO(
+                        version_id=version_id,
+                        source_system=WA_SOURCE_SYSTEM,
+                        agency_item_id=f"ud:c3_auc:{idx}:{i_idx}",
+                        schedule="receipts",
+                        tx_code="AUCTION",
+                        tx_code_desc="Auction Receipt",
+                        tx_date=parse_wa_date(auc.get("date")) or parse_wa_date(ud.get("period_start")),
+                        amount_cents=amt,
+                        direction="in",
+                        is_subitem=False,
+                        is_excluded_from_cover=False,
+                        participant_role="contributor",
+                        entity_kind="unknown",
+                        participant_name=clean_str(item.get("description")) or "Auction Receipt",
+                        tender_type="Cash",
+                        dataset_name="userdata",
+                        row_locator=f"userdata:auctions[{idx}].items[{i_idx}]",
+                    )
+                )
+
+        # 5. Aggregate C3 sums: small, personal (deduped against personal_funds misc rows), anonymous
+        for skey, label, tx_cd in (
+            ("small", "SMALL CONTRIBUTIONS", "SMALL"),
+            ("personal", "CANDIDATE PERSONAL FUNDS", "PERSONAL"),
+            ("anonymous", "ANONYMOUS CONTRIBUTIONS", "ANON"),
+        ):
+            sobj = ud_sums.get(skey)
+            if isinstance(sobj, dict):
+                amt = parse_wa_cents(sobj.get("amount"))
+                if skey == "personal" and misc_personal_cents > 0:
+                    amt = max(0, amt - misc_personal_cents)
+                if amt != 0:
+                    lines.append(
+                        ReportedLineDTO(
+                            version_id=version_id,
+                            source_system=WA_SOURCE_SYSTEM,
+                            agency_item_id=f"ud:c3_sum:{skey}",
+                            schedule="receipts",
+                            tx_code=tx_cd,
+                            tx_code_desc=label.title(),
+                            tx_date=parse_wa_date(sobj.get("date")) or parse_wa_date(ud.get("period_start")),
+                            amount_cents=amt,
+                            direction="in",
+                            is_subitem=False,
+                            is_excluded_from_cover=False,
+                            participant_role="contributor",
+                            entity_kind="unknown",
+                            participant_name=label,
+                            tender_type="Cash",
+                            dataset_name="userdata",
+                            row_locator=f"userdata:sums.{skey}",
+                        )
+                    )
+
+    return lines
+
+
 def build_wa_report_bundle_from_row(
     row: dict[str, Any],
     *,
     contrib_rows: list[dict[str, Any]] | None = None,
     expend_rows: list[dict[str, Any]] | None = None,
     ie_rows: list[dict[str, Any]] | None = None,
+    loan_rows: list[dict[str, Any]] | None = None,
+    userdata_payload: dict[str, Any] | None = None,
     root_report_number: str | None = None,
     committee_lookup: dict[str, CommitteeDTO] | None = None,
     tier: Literal["fast", "verified"] = "verified",
@@ -583,6 +1004,7 @@ def build_wa_report_bundle_from_row(
     c_rows = contrib_rows or []
     e_rows = expend_rows or []
     i_rows = ie_rows or []
+    l_rows = loan_rows or []
     lines: list[ReportedLineDTO] = []
     excluded_schedules: list[str] = []
     quarantine_reason: str | None = None
@@ -599,6 +1021,8 @@ def build_wa_report_bundle_from_row(
         desc = "Form C-4 Summary Report (Receipts & Expenditures)"
         is_fast_notice = False
         sums = _parse_metadata_sums(row.get("metadata"))
+        if not sums and isinstance(userdata_payload, dict):
+            sums = _parse_metadata_sums(userdata_payload.get("metadata"))
         if not sums and tier == "verified":
             quarantine_reason = f"WA C-4 report {rno} has missing/empty metadata.sums JSON"
         else:
@@ -621,12 +1045,43 @@ def build_wa_report_bundle_from_row(
                 cash_on_hand_cents = parse_wa_cents(csh_s.get("cash_on_hand", {}).get("amount"))
             debts_cents = parse_wa_cents(csh_s.get("liabilities", {}).get("amount"))
 
-            lines.extend(_build_contrib_line(cr, version_id) for cr in c_rows)
-            lines.extend(_build_expend_line(er, version_id) for er in e_rows)
+            used_userdata = isinstance(userdata_payload, dict) and isinstance(
+                userdata_payload.get("user_data"), dict
+            )
+            socrata_c_lines = [_build_contrib_line(cr, version_id) for cr in c_rows]
+            socrata_e_lines = [_build_expend_line(er, version_id) for er in e_rows]
+            socrata_out = sum(
+                ln.amount_cents for ln in socrata_e_lines if not ln.is_excluded_from_cover
+            )
+            socrata_in = sum(
+                ln.amount_cents for ln in socrata_c_lines if not ln.is_excluded_from_cover
+            )
+            socrata_needs_userdata = (
+                bool(amended_by)
+                or (not socrata_c_lines and not socrata_e_lines)
+                or (socrata_out != spent_cents)
+                or (socrata_in != inkind_cents)
+            )
+            if used_userdata and socrata_needs_userdata:
+                lines.extend(
+                    parse_wa_userdata_lines(userdata_payload, version_id=version_id, origin="C4")
+                )
+            else:
+                lines.extend(socrata_c_lines)
+                lines.extend(socrata_e_lines)
+                # If we ALSO fetched userdata on an active replacement C4, attach its misc_receipts
+                # summary rows (is_subitem=True) so C4->C4 diffs surface added deposit/misc lines!
+                if used_userdata:
+                    ud_misc = [
+                        ln
+                        for ln in parse_wa_userdata_lines(userdata_payload, version_id=version_id, origin="C4")
+                        if ln.tx_code == "C3-DEP"
+                    ]
+                    lines.extend(ud_misc)
 
             if tier == "verified":
-                if amended_by and not c_rows and not e_rows:
-                    # Socrata kv7h-kjye and tijg-9zyp omit line items for superseded WA reports
+                if amended_by and not c_rows and not e_rows and not used_userdata:
+                    # Fallback ONLY when userdata endpoint unavailable and Socrata omitted superseded lines
                     excluded_schedules.append("wa_superseded_lines_omitted_by_socrata")
                 else:
                     # Guard 1 (Raised): C4 cash receipts (Line 2) are itemized on separate C3 reports.
@@ -657,7 +1112,8 @@ def build_wa_report_bundle_from_row(
                         if credit_exp != 0 and spent_diff == -credit_exp:
                             excluded_schedules.append("wa_credit_expenditures")
                         elif (
-                            (spent_diff > 0 or (spent_diff + credit_exp) > 0)
+                            not used_userdata
+                            and (spent_diff > 0 or (spent_diff + credit_exp) > 0)
                             and gt50_cnt < (cash_exp_cnt + credit_exp_cnt)
                         ):
                             excluded_schedules.append("wa_debt_payments_omitted_by_socrata")
@@ -667,6 +1123,8 @@ def build_wa_report_bundle_from_row(
         desc = "Form C-3 Cash Receipts & Monetary Contributions Notice"
         is_fast_notice = True
         sums = _parse_metadata_sums(row.get("metadata"))
+        if not sums and isinstance(userdata_payload, dict):
+            sums = _parse_metadata_sums(userdata_payload.get("metadata"))
         if not sums and tier == "verified":
             quarantine_reason = f"WA C-3 report {rno} has missing/empty metadata.sums JSON"
         else:
@@ -682,8 +1140,30 @@ def build_wa_report_bundle_from_row(
                 )
             )
             loans_cents = parse_wa_cents(sums.get("loans", {}).get("amount"))
-            lines.extend(_build_contrib_line(cr, version_id) for cr in c_rows)
-            if tier == "verified" and amended_by and not c_rows:
+            used_userdata = isinstance(userdata_payload, dict) and isinstance(
+                userdata_payload.get("user_data"), dict
+            )
+            socrata_c_lines = [_build_contrib_line(cr, version_id) for cr in c_rows]
+            socrata_l_lines = [
+                ln for lr_row in l_rows if (ln := _build_loan_line(lr_row, version_id)) is not None
+            ]
+            socrata_c3_sum = sum(
+                ln.amount_cents
+                for ln in (socrata_c_lines + socrata_l_lines)
+                if not ln.is_excluded_from_cover
+            )
+            if used_userdata and (
+                amended_by
+                or (not socrata_c_lines and not socrata_l_lines)
+                or socrata_c3_sum != raised_cents
+            ):
+                lines.extend(
+                    parse_wa_userdata_lines(userdata_payload, version_id=version_id, origin="C3")
+                )
+            else:
+                lines.extend(socrata_c_lines)
+                lines.extend(socrata_l_lines)
+            if tier == "verified" and amended_by and not c_rows and not socrata_l_lines and not used_userdata:
                 excluded_schedules.append("wa_superseded_lines_omitted_by_socrata")
 
     else:  # C6 Independent Expenditure
@@ -794,6 +1274,21 @@ def parse_wa_pdc_bulk_files(
                 ies_by_rno[bare].append(row)
                 ies_by_rno[f"C6-{bare}"].append(row)
 
+    loans_by_rno: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    if "loans" in file_paths and file_paths["loans"].exists():
+        for row in json.loads(file_paths["loans"].read_text(encoding="utf-8")):
+            rno = clean_str(row.get("report_number"))
+            if rno:
+                loans_by_rno[rno].append(row)
+
+    userdata_by_rno: dict[str, dict[str, Any]] = {}
+    if "userdata" in file_paths and file_paths["userdata"].exists():
+        raw_ud = json.loads(file_paths["userdata"].read_text(encoding="utf-8"))
+        if isinstance(raw_ud, dict):
+            for k, v in raw_ud.items():
+                if isinstance(v, dict):
+                    userdata_by_rno[str(k).strip()] = v
+
     # Index reports by report_number to resolve amends_report chains to root & sort chronologically
     report_map: dict[str, dict[str, Any]] = {}
     for row in raw_reports:
@@ -845,6 +1340,8 @@ def parse_wa_pdc_bulk_files(
             contrib_rows=contribs_by_rno.get(rno),
             expend_rows=expend_by_rno.get(rno),
             ie_rows=ies_by_rno.get(rno),
+            loan_rows=loans_by_rno.get(rno),
+            userdata_payload=userdata_by_rno.get(rno),
             root_report_number=root_rno,
             committee_lookup=committees_by_id,
             tier="verified",
