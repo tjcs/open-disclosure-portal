@@ -1,6 +1,6 @@
 # Open Disclosure Portal (v3.0 — Multi-State Production Portal)
 
-**Live Public Portal:** **[https://open-disclosure-portal.vercel.app](https://open-disclosure-portal.vercel.app)**  
+**Live Public Portal:** **[https://disclosure.onconcourse.com](https://disclosure.onconcourse.com)** *(also aliased at `https://open-disclosure-portal.vercel.app`)*  
 **Source Repository:** **[https://github.com/tjcs/open-disclosure-portal](https://github.com/tjcs/open-disclosure-portal)**
 
 **Dual-Use Reference Public Disclosure Portal & Newsroom Filing Tracker** — deployed live on **Vercel + Neon PostgreSQL 18 + GitHub Actions** with auto-updating **Massachusetts OCPF (`ma_ocpf`)** and **Texas Ethics Commission (`tx_tec`)** 2026 campaign finance filings, architected cleanly behind a pluggable `StateAdapter` boundary so any state agency's native filing stream or additional states can be added without rewriting the bitemporal Postgres core, reconciliation engine, or Next.js portal.
@@ -11,7 +11,7 @@
 
 | Component | Production Service | Details |
 | :--- | :--- | :--- |
-| **Public Web Portal** | **Vercel** (`https://open-disclosure-portal.vercel.app`) | Next.js 15 + TypeScript, WCAG 2.1 AA, public access (no login gate), connects strictly via least-privilege `odp_portal_ro` pooled role (`DATABASE_PORTAL_URL`). |
+| **Public Web Portal** | **Vercel** (`https://disclosure.onconcourse.com`) | Next.js 15 + TypeScript, WCAG 2.1 AA, public access (no login gate), connects strictly via least-privilege `odp_portal_ro` pooled role (`DATABASE_PORTAL_URL`). |
 | **Database** | **Neon PostgreSQL 18** (`aws-us-east-1`, `iad1`) | 4-layer bitemporal schema (`001`–`008`), `pg_trgm` + GIN `search_tsv` indexes, `odp_portal_ro` role restricted to allowlisted `v_*` views and `watchlist` only. |
 | **Scheduled Ingestion** | **GitHub Actions** (`.github/workflows/scheduled-ingest.yml`) | **Every 30 min:** MA OCPF Fast-Tier poll (`api.ocpf.us`). **Nightly 12:15 UTC:** Verified-Tier sync for MA OCPF + TX TEC, newsroom detectors, `verify-reconciliation` (`our_bug = 0` gate with `set -euo pipefail`), and 30-day cadence audit artifacts. |
 | **Continuous Integration** | **GitHub Actions** (`.github/workflows/ci.yml`) | Runs Postgres 18 migrations, full `pytest` suite (`37` tests), Next.js `tsc --noEmit`, and production `next build` on every push and PR. |
@@ -153,19 +153,19 @@ PLAYWRIGHT_BASE_URL=https://open-disclosure-portal.vercel.app PLAYWRIGHT_SKIP_WE
 
 ## Live Demo Walkthroughs
 
-### A. Newsroom / Data Desk Walkthrough (Live on `https://open-disclosure-portal.vercel.app`)
+### A. Newsroom / Data Desk Walkthrough (Live on `https://disclosure.onconcourse.com`)
 
 1. **Multi-State Feed, Status Bar & Global Search (`/`):**
    - Inspect the `StatusBar` displaying independent freshness watermarks (`source_data_through_at`, `last_fetched_at`, `verified_at`, active quarantine counts) for both **MA · OCPF** and **TX · TEC**.
    - Switch tabs between **All States**, **Massachusetts (OCPF)** (`/?source=ma_ocpf`), and **Texas (TEC)** (`/?source=tx_tec`), or run GIN-indexed full-text/trigram search (`"Hanover"`, `"Patrick"`, etc.) over allowlisted columns only.
 2. **Cover-Sheet-First Committee Profiles (`/committees/[id]`):**
-   - **Massachusetts:** [Hanover REPTC](https://open-disclosure-portal.vercel.app/committees/ma_ocpf%3Afiler%3A76219) (`CPF #76219`)
-   - **Texas:** [Texans for Dan Patrick](https://open-disclosure-portal.vercel.app/committees/tx_tec%3Afiler%3A00064090) (`TEC Filer #00064090`)
+   - **Massachusetts:** [Hanover REPTC](https://disclosure.onconcourse.com/committees/ma_ocpf%3Afiler%3A76219) (`CPF #76219`)
+   - **Texas:** [Texans for Dan Patrick](https://disclosure.onconcourse.com/committees/tx_tec%3Afiler%3A00064090) (`TEC Filer #00064090`)
    - Inspect cover-sheet totals labeled *"as reported by the filer"*, reconciliation badge, watchlist toggle (`aria-pressed`), direct official agency link, allowlisted CSV export, and historical `?as_of=` point-in-time query.
 3. **Bitemporal Amendment Diffs (`/filings/[id]/diff`):**
-   - **Massachusetts (`1048407 -> 1056204`):** [Hanover REPTC Amendment Diff](https://open-disclosure-portal.vercel.app/filings/ma_ocpf%3Areport%3A1056204/diff) — API-backfilled original vs. replacement (`Spent -$100.00`, `Ending Cash +$100.00`, `row_fingerprint` comparison across regenerated `Item_ID`s).
-   - **Texas (`101055635 -> 101064425`):** [Texans for Dan Patrick Amendment Diff](https://open-disclosure-portal.vercel.app/filings/tx_tec%3Areport%3A101064425/diff) — chronological `infoOnlyFlag = 'Y' -> 'N'` correction diff.
-   - **Texas Filer Arithmetic Correction (`101070390 -> 101073060`):** [Richard E. Pena Raymond Diff](https://open-disclosure-portal.vercel.app/filings/tx_tec%3Areport%3A101073060/diff) — next-day correction affidavit reducing cover spent by `-$2,979.68` to match itemized + unitemized lines.
+   - **Massachusetts (`1048407 -> 1056204`):** [Hanover REPTC Amendment Diff](https://disclosure.onconcourse.com/filings/ma_ocpf%3Areport%3A1056204/diff) — API-backfilled original vs. replacement (`Spent -$100.00`, `Ending Cash +$100.00`, `row_fingerprint` comparison across regenerated `Item_ID`s).
+   - **Texas (`101055635 -> 101064425`):** [Texans for Dan Patrick Amendment Diff](https://disclosure.onconcourse.com/filings/tx_tec%3Areport%3A101064425/diff) — chronological `infoOnlyFlag = 'Y' -> 'N'` correction diff.
+   - **Texas Filer Arithmetic Correction (`101070390 -> 101073060`):** [Richard E. Pena Raymond Diff](https://disclosure.onconcourse.com/filings/tx_tec%3Areport%3A101073060/diff) — next-day correction affidavit reducing cover spent by `-$2,979.68` to match itemized + unitemized lines.
 4. **Watchlist, Missing/Late Filers, New Committees & Targeted IEs (`/watchlist`):**
    - Filter across MA and TX to inspect watched committees, official deadline tracking with 24-hour export-lag grace window, newly organized committees (30-day window), and `6,053` targeted independent expenditures with explicit `[SUPPORT]` / `[OPPOSE]` badges.
 5. **Dry-Run Neutral Digests (`/digests`) & Allowlisted CSV Export (`/api/export`):**
