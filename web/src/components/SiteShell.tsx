@@ -1,7 +1,11 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { getJurisdiction, SUPPORTED_SOURCES } from "@/lib/jurisdictions";
 
 export function SiteShell({ children }: { children: ReactNode }) {
+  const jurisdictions = SUPPORTED_SOURCES.map((src) => getJurisdiction(src));
+  const stateCodeList = jurisdictions.map((j) => j.stateCode).join(" · ");
+
   return (
     <>
       <a href="#main-content" className="skip-link">
@@ -16,7 +20,7 @@ export function SiteShell({ children }: { children: ReactNode }) {
             </Link>
             <span className="brand-subtitle">
               Multi-State Reference Public Disclosure Portal &amp; Newsroom Filing
-              Tracker (MA &middot; TX &middot; WA &middot; CA &middot; NY)
+              Tracker ({stateCodeList})
             </span>
           </div>
 
@@ -48,46 +52,24 @@ export function SiteShell({ children }: { children: ReactNode }) {
         <div className="container footer-grid">
           <div>
             <strong>Open Disclosure Portal v3.0</strong> — Multi-state neutral
-            civic reference interface. Verify primary documents on{" "}
-            <a
-              href="https://www.ocpf.us"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              Massachusetts OCPF
-            </a>
-            ,{" "}
-            <a
-              href="https://www.ethics.texas.gov/data-reports/campaign-finance/search/"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              Texas Ethics Commission
-            </a>
-            ,{" "}
-            <a
-              href="https://www.pdc.wa.gov/political-disclosure-reporting-data/browse-search-data"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              Washington PDC
-            </a>
-            ,{" "}
-            <a
-              href="https://cal-access.sos.ca.gov/Campaign/"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              California SOS CAL-ACCESS
-            </a>
-            , and{" "}
-            <a
-              href="https://data.ny.gov/d/e9ss-239a"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              New York NYSBOE Open Data
-            </a>
+            civic reference interface ({jurisdictions.length} live states).
+            Verify primary documents on{" "}
+            {jurisdictions.map((j, idx) => (
+              <span key={j.sourceSystem}>
+                {idx > 0
+                  ? idx === jurisdictions.length - 1
+                    ? ", and "
+                    : ", "
+                  : ""}
+                <a
+                  href={j.officialHomeUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  {j.stateName} {j.agencyShort}
+                </a>
+              </span>
+            ))}
             .
           </div>
           <ul className="footer-links" aria-label="Footer navigation">

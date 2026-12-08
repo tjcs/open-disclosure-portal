@@ -1,3 +1,5 @@
+import { getJurisdiction, SUPPORTED_SOURCES } from "@/lib/jurisdictions";
+
 export function SearchBar({
   initialQuery = "",
   initialSource = "",
@@ -20,11 +22,11 @@ export function SearchBar({
           type="search"
           className="input"
           defaultValue={initialQuery}
-          placeholder="e.g., Boston, Austin, Seattle, Sacramento, Albany, candidate, or filing ID"
+          placeholder="e.g., Boston, Austin, Denver, Chicago, Atlanta, candidate, or filing ID"
           autoComplete="off"
         />
       </div>
-      <div className="field-group" style={{ flex: "0 1 240px" }}>
+      <div className="field-group" style={{ flex: "0 1 260px" }}>
         <label htmlFor="global-source-select">Jurisdiction</label>
         <select
           id="global-source-select"
@@ -32,12 +34,15 @@ export function SearchBar({
           className="select"
           defaultValue={initialSource}
         >
-          <option value="">All States (MA, TX, WA, CA, NY)</option>
-          <option value="ma_ocpf">Massachusetts (OCPF)</option>
-          <option value="tx_tec">Texas (TEC)</option>
-          <option value="wa_pdc">Washington (PDC)</option>
-          <option value="ca_calaccess">California (CAL-ACCESS)</option>
-          <option value="ny_nysboe">New York (NYSBOE)</option>
+          <option value="">All States ({SUPPORTED_SOURCES.length})</option>
+          {SUPPORTED_SOURCES.map((src) => {
+            const j = getJurisdiction(src);
+            return (
+              <option key={src} value={src}>
+                {j.stateName} ({j.agencyShort})
+              </option>
+            );
+          })}
         </select>
       </div>
       <button type="submit" className="btn btn-primary">

@@ -31,6 +31,13 @@ _BUILTIN_MODULE_MAP: dict[str, tuple[str, str]] = {
     "wa_pdc": ("adapters.wa_pdc", "WaPdcAdapter"),
     "ca_calaccess": ("adapters.ca_calaccess", "CaCalAccessAdapter"),
     "ny_nysboe": ("adapters.ny_nysboe", "NyNysboeAdapter"),
+    "co_tracer": ("adapters.co_tracer", "CoTracerAdapter"),
+    "pa_dos": ("adapters.pa_dos", "PaDosAdapter"),
+    "il_isbe": ("adapters.il_isbe", "IlIsbeAdapter"),
+    "ga_peachfile": ("adapters.ga_peachfile", "GaPeachfileAdapter"),
+    "ar_sos": ("adapters.ar_sos", "ArSosAdapter"),
+    "nm_cfis": ("adapters.nm_cfis", "NmCfisAdapter"),
+    "ct_seec": ("adapters.ct_seec", "CtSeecAdapter"),
 }
 
 

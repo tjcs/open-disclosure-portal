@@ -4,8 +4,31 @@ from __future__ import annotations
 
 from datetime import date, datetime, timezone
 
-from odp.ingestion import ingest_parsed_batch
-from odp.reconciliation import reconcile_report, verify_reconciliation_invariants
+from pathlib import Path
+
+from adapters.base import (
+    BulkArchiveSpec,
+    BulkManifest,
+    CoverageExclusion,
+    DownloadedArchive,
+    ExpectedFilingRule,
+    ParsedBatch,
+    ParsedReportBundle,
+    RecentFilingStub,
+    SchemaValidationResult,
+    StateAdapter,
+)
+from odp.ingestion import (
+    ingest_fast_tier_from_adapter,
+    ingest_parsed_batch,
+    ingest_verified_from_adapter,
+)
+from odp.reconciliation import (
+    PERIODIC_COVERING_FAMILIES,
+    apply_line_classification_rules,
+    reconcile_report,
+    verify_reconciliation_invariants,
+)
 from tests.conftest import (
     make_batch,
     make_committee,
@@ -695,3 +718,635 @@ def test_verify_reconciliation_invariants_catches_superseded_our_bug(db_conn) ->
     assert audit.total_published_versions == 2
     assert audit.our_bug_count == 1
     assert rv_bug.version_id in audit.our_bug_version_ids
+
+
+def test_notice_coverage_supports_quarterly_and_periodic_families(db_conn) -> None:
+    """Fast-tier notices link to verified quarterly and periodic reports via PERIODIC_COVERING_FAMILIES."""
+    assert "quarterly" in PERIODIC_COVERING_FAMILIES
+    assert "periodic" in PERIODIC_COVERING_FAMILIES
+
+    c_il = make_committee(filer_id="IL-777", source_system="il_isbe", name="IL Quarterly Committee")
+    c_ga = make_committee(filer_id="GA-888", source_system="ga_peachfile", name="GA Periodic Committee")
+    t1 = datetime(2026, 3, 10, 12, 0, tzinfo=timezone.utc)
+    t2 = datetime(2026, 4, 15, 12, 0, tzinfo=timezone.utc)
+
+    il_notice_lr = make_logical_report(
+        logical_id="il-a1-1",
+        source_system="il_isbe",
+        filer_id="IL-777",
+        report_family="deposit_notice",
+        agency_report_type_id="A-1",
+        agency_report_type_desc="Schedule A-1",
+        is_fast_notice=True,
+        period_start=None,
+        period_end=None,
+    )
+    il_notice_rv = make_report_version(
+        filing_id="il-70003",
+        logical_id="il-a1-1",
+        source_system="il_isbe",
+        agency_filed_at=datetime(2026, 3, 10, 10, 0, tzinfo=timezone.utc),
+        tier="fast",
+        is_verified=False,
+        beginning_balance_cents=None,
+        raised_cents=150000,
+        spent_cents=0,
+        cash_on_hand_cents=None,
+    )
+    ga_notice_lr = make_logical_report(
+        logical_id="ga-tdr-1",
+        source_system="ga_peachfile",
+        filer_id="GA-888",
+        report_family="deposit_notice",
+        agency_report_type_id="TDR",
+        agency_report_type_desc="Two Business Day Report",
+        is_fast_notice=True,
+        period_start=None,
+        period_end=None,
+    )
+    ga_notice_rv = make_report_version(
+        filing_id="ga-90003",
+        logical_id="ga-tdr-1",
+        source_system="ga_peachfile",
+        agency_filed_at=datetime(2026, 3, 12, 10, 0, tzinfo=timezone.utc),
+        tier="fast",
+        is_verified=False,
+        beginning_balance_cents=None,
+        raised_cents=100000,
+        spent_cents=0,
+        cash_on_hand_cents=None,
+    )
+
+    ingest_parsed_batch(
+        db_conn,
+        make_batch(
+            source_system="il_isbe",
+            committees=[c_il],
+            logical_reports=[il_notice_lr],
+            versions=[il_notice_rv],
+            lines=[],
+        ),
+        tier="fast",
+        observed_at=t1,
+    )
+    ingest_parsed_batch(
+        db_conn,
+        make_batch(
+            source_system="ga_peachfile",
+            committees=[c_ga],
+            logical_reports=[ga_notice_lr],
+            versions=[ga_notice_rv],
+            lines=[],
+        ),
+        tier="fast",
+        observed_at=t1,
+    )
+
+    il_qtr_lr = make_logical_report(
+        logical_id="il-q1",
+        source_system="il_isbe",
+        filer_id="IL-777",
+        report_family="quarterly",
+        agency_report_type_id="D-2",
+        agency_report_type_desc="Quarterly D-2",
+        is_fast_notice=False,
+        period_start=date(2026, 1, 1),
+        period_end=date(2026, 3, 31),
+    )
+    il_qtr_rv = make_report_version(
+        filing_id="il-70001",
+        logical_id="il-q1",
+        source_system="il_isbe",
+        agency_filed_at=datetime(2026, 4, 15, 10, 0, tzinfo=timezone.utc),
+        tier="verified",
+        is_verified=True,
+        beginning_balance_cents=0,
+        raised_cents=150000,
+        spent_cents=0,
+        cash_on_hand_cents=150000,
+    )
+    il_qtr_line = make_line(
+        filing_id="il-70001",
+        item_id="1",
+        source_system="il_isbe",
+        tx_code="1A",
+        amount_cents=150000,
+        direction="in",
+    )
+
+    ga_per_lr = make_logical_report(
+        logical_id="ga-per-1",
+        source_system="ga_peachfile",
+        filer_id="GA-888",
+        report_family="periodic",
+        agency_report_type_id="CCDR",
+        agency_report_type_desc="Periodic CCDR",
+        is_fast_notice=False,
+        period_start=date(2026, 2, 1),
+        period_end=date(2026, 3, 31),
+    )
+    ga_per_rv = make_report_version(
+        filing_id="ga-90001",
+        logical_id="ga-per-1",
+        source_system="ga_peachfile",
+        agency_filed_at=datetime(2026, 4, 10, 10, 0, tzinfo=timezone.utc),
+        tier="verified",
+        is_verified=True,
+        beginning_balance_cents=None,
+        raised_cents=100000,
+        spent_cents=0,
+        cash_on_hand_cents=None,
+    )
+    ga_per_line = make_line(
+        filing_id="ga-90001",
+        item_id="1",
+        source_system="ga_peachfile",
+        tx_code="TCON",
+        amount_cents=100000,
+        direction="in",
+    )
+
+    res_il = ingest_parsed_batch(
+        db_conn,
+        make_batch(
+            source_system="il_isbe",
+            committees=[c_il],
+            logical_reports=[il_qtr_lr],
+            versions=[il_qtr_rv],
+            lines=[il_qtr_line],
+        ),
+        tier="verified",
+        observed_at=t2,
+    )
+    res_ga = ingest_parsed_batch(
+        db_conn,
+        make_batch(
+            source_system="ga_peachfile",
+            committees=[c_ga],
+            logical_reports=[ga_per_lr],
+            versions=[ga_per_rv],
+            lines=[ga_per_line],
+        ),
+        tier="verified",
+        observed_at=t2,
+    )
+    assert res_il.covered_notices_marked == 1
+    assert res_ga.covered_notices_marked == 1
+
+    with db_conn.cursor() as cur:
+        cur.execute(
+            "SELECT logical_report_id, covered_by_report_id FROM logical_reports WHERE logical_report_id IN (%s, %s);",
+            (il_notice_lr.logical_report_id, ga_notice_lr.logical_report_id),
+        )
+        cov_map = {r["logical_report_id"]: r["covered_by_report_id"] for r in cur.fetchall()}
+    assert cov_map[il_notice_lr.logical_report_id] == il_qtr_lr.logical_report_id
+    assert cov_map[ga_notice_lr.logical_report_id] == ga_per_lr.logical_report_id
+
+
+def test_superseded_lines_omitted_in_bulk_export_classifies_out_of_scope() -> None:
+    """Historical superseded versions lacking bulk CSV lines classify as out_of_scope_schedule, never our_bug."""
+    lr = make_logical_report(
+        logical_id="ga-hist-1",
+        source_system="ga_peachfile",
+        filer_id="104125",
+        report_family="quarterly",
+    )
+    rv = make_report_version(
+        filing_id="ga-guid-v1",
+        logical_id="ga-hist-1",
+        source_system="ga_peachfile",
+        beginning_balance_cents=None,
+        raised_cents=50000,
+        spent_cents=20000,
+        cash_on_hand_cents=None,
+    ).model_copy(update={"excluded_schedules": ["superseded_lines_omitted_in_bulk_export"]})
+    res = reconcile_report(rv, [], logical_report=lr)
+    assert res.reconciliation_status == "classified_gap"
+    assert res.reconciliation_gap_class == "out_of_scope_schedule"
+    assert res.raised_detail is not None and res.raised_detail.gap_class == "out_of_scope_schedule"
+    assert res.spent_detail is not None and res.spent_detail.gap_class == "out_of_scope_schedule"
+
+
+def test_seven_new_state_line_classification_rules() -> None:
+    """Verify apply_line_classification_rules for CO, PA, IL, GA, AR, NM, and CT without breaking cover math."""
+    # 1. CO TRACER: LOAN, LOAN_PAYMENT, AMENDED_SUPERSEDED excluded; inkind stays included
+    co_lines = apply_line_classification_rules(
+        [
+            make_line(filing_id="co1", item_id="1", source_system="co_tracer", schedule="loans", tx_code="LOAN", amount_cents=50000),
+            make_line(filing_id="co1", item_id="2", source_system="co_tracer", schedule="loan_payments", tx_code="LOAN_PAYMENT", amount_cents=10000, direction="out", participant_role="lender"),
+            make_line(filing_id="co1", item_id="3", source_system="co_tracer", schedule="receipts", tx_code="AMENDED_SUPERSEDED", amount_cents=2500),
+            make_line(filing_id="co1", item_id="4", source_system="co_tracer", schedule="inkind", tx_code="CONTRIB_NONMON", amount_cents=7500),
+        ],
+        source_system="co_tracer",
+    )
+    assert [ln.is_excluded_from_cover for ln in co_lines] == [True, True, True, False]
+
+    # 2. PA DOS: debts & inkind excluded; receipts_other stays included
+    pa_lines = apply_line_classification_rules(
+        [
+            make_line(filing_id="pa1", item_id="1", source_system="pa_dos", schedule="debts", tx_code="PA_DEBT", amount_cents=65000, direction="info"),
+            make_line(filing_id="pa1", item_id="2", source_system="pa_dos", schedule="inkind", tx_code="PA_IIF", amount_cents=14000),
+            make_line(filing_id="pa1", item_id="3", source_system="pa_dos", schedule="receipts_other", tx_code="PA_RECEIPT", amount_cents=425),
+        ],
+        source_system="pa_dos",
+    )
+    assert [ln.is_excluded_from_cover for ln in pa_lines] == [True, True, False]
+
+    # 3. IL ISBE: 5A/10A/10B/INV excluded; 3A LoanRcvI MUST stay included in TotalReceipts
+    il_lines = apply_line_classification_rules(
+        [
+            make_line(filing_id="il1", item_id="1", source_system="il_isbe", schedule="receipts", tx_code="3A", amount_cents=20000),
+            make_line(filing_id="il1", item_id="2", source_system="il_isbe", schedule="inkind", tx_code="5A", amount_cents=12500),
+            make_line(filing_id="il1", item_id="3", source_system="il_isbe", schedule="debts", tx_code="10A", amount_cents=40000, direction="info"),
+            make_line(filing_id="il1", item_id="4", source_system="il_isbe", schedule="investments", tx_code="INV", amount_cents=100000, direction="info"),
+        ],
+        source_system="il_isbe",
+    )
+    assert [ln.is_excluded_from_cover for ln in il_lines] == [False, True, True, True]
+
+    # 4. GA PeachFile: subvendor/ie_direct -> subitem+excluded; TLOAN/TRCON/TINK/TINVT -> excluded; TIE -> included
+    ga_lines = apply_line_classification_rules(
+        [
+            make_line(filing_id="ga1", item_id="1", source_system="ga_peachfile", schedule="subvendor", tx_code="TSUBV", amount_cents=20000, direction="out", participant_role="payee"),
+            make_line(filing_id="ga1", item_id="2", source_system="ga_peachfile", schedule="ie_direct", tx_code="TIE_SPLIT", amount_cents=0, direction="out", participant_role="targeted_candidate"),
+            make_line(filing_id="ga1", item_id="3", source_system="ga_peachfile", schedule="loans", tx_code="TLOAN", amount_cents=500000),
+            make_line(filing_id="ga1", item_id="4", source_system="ga_peachfile", schedule="investments", tx_code="TINVT", amount_cents=5000000, direction="info"),
+            make_line(filing_id="ga1", item_id="5", source_system="ga_peachfile", schedule="ie_misc", tx_code="TIE", amount_cents=1000000, direction="out", participant_role="payee"),
+        ],
+        source_system="ga_peachfile",
+    )
+    assert [(ln.is_subitem, ln.is_excluded_from_cover) for ln in ga_lines] == [
+        (True, True),
+        (True, True),
+        (False, True),
+        (False, True),
+        (False, False),
+    ]
+
+    # 5. AR SOS: TLOAN, TDEBT, TINK excluded; TIE included
+    ar_lines = apply_line_classification_rules(
+        [
+            make_line(filing_id="ar1", item_id="1", source_system="ar_sos", schedule="loans", tx_code="TLOAN", amount_cents=100000),
+            make_line(filing_id="ar1", item_id="2", source_system="ar_sos", schedule="debts", tx_code="TDEBT", amount_cents=30000, direction="info"),
+            make_line(filing_id="ar1", item_id="3", source_system="ar_sos", schedule="inkind", tx_code="TINKE", amount_cents=5000, direction="out", participant_role="payee"),
+            make_line(filing_id="ar1", item_id="4", source_system="ar_sos", schedule="ie_misc", tx_code="TIE", amount_cents=250000, direction="out", participant_role="payee"),
+        ],
+        source_system="ar_sos",
+    )
+    assert [ln.is_excluded_from_cover for ln in ar_lines] == [True, True, True, False]
+
+    # 6. NM CFIS: LOAN excluded; CON_INKIND stays included in raised_cents
+    nm_lines = apply_line_classification_rules(
+        [
+            make_line(filing_id="nm1", item_id="1", source_system="nm_cfis", schedule="loans", tx_code="LOAN", amount_cents=200000),
+            make_line(filing_id="nm1", item_id="2", source_system="nm_cfis", schedule="inkind", tx_code="CON_INKIND", amount_cents=12550),
+        ],
+        source_system="nm_cfis",
+    )
+    assert [ln.is_excluded_from_cover for ln in nm_lines] == [True, False]
+
+    # 7. CT SEEC: LOAN, INKIND, CAND_EXP excluded
+    ct_lines = apply_line_classification_rules(
+        [
+            make_line(filing_id="ct1", item_id="1", source_system="ct_seec", schedule="loans", tx_code="LOAN", amount_cents=100000),
+            make_line(filing_id="ct1", item_id="2", source_system="ct_seec", schedule="inkind", tx_code="INKIND", amount_cents=7500),
+            make_line(filing_id="ct1", item_id="3", source_system="ct_seec", schedule="candidate_expenses", tx_code="CAND_EXP", amount_cents=3000),
+            make_line(filing_id="ct1", item_id="4", source_system="ct_seec", schedule="receipts", tx_code="B", amount_cents=50000),
+        ],
+        source_system="ct_seec",
+    )
+    assert [ln.is_excluded_from_cover for ln in ct_lines] == [True, True, True, False]
+
+
+def test_fast_tier_poll_never_downgrades_or_overwrites_verified_version(db_conn, tmp_path: Path) -> None:
+    """
+    Regression test for Gate 2 Shard 3 defect:
+    Running `ingest_fast_tier_from_adapter` (cover-only stub with $0/no lines) after
+    `ingest_verified_from_adapter` for the same filing MUST leave tier='verified',
+    is_verified=True, reconciliation_status='matched', totals, and reported_lines intact.
+    Also verifies Fast -> Verified upgrade updates previous_agency_filing_id / version_status.
+    """
+    source = "ga_peachfile"
+    filer_id = "104125"
+    comm_ns = f"{source}:filer:{filer_id}"
+
+    class _StubAdapter(StateAdapter):
+        source_system = source
+
+        def __init__(self, *, batch: ParsedBatch, stubs: list[RecentFilingStub], bundles: dict[str, ParsedReportBundle]) -> None:
+            self._batch = batch
+            self._stubs = stubs
+            self._bundles = bundles
+
+        def fetch_recent_index(self, limit: int = 200) -> list[RecentFilingStub]:
+            return self._stubs[:limit]
+
+        def fetch_filing_detail(self, agency_filing_id: str) -> ParsedReportBundle | None:
+            return self._bundles.get(agency_filing_id)
+
+        def fetch_bulk_manifest(self, cycle_year: int) -> BulkManifest:
+            return BulkManifest(
+                source_system=source,
+                cycle_year=cycle_year,
+                fetched_at=datetime(2026, 5, 5, 12, 0, tzinfo=timezone.utc),
+                source_data_through_at=datetime(2026, 5, 5, 12, 0, tzinfo=timezone.utc),
+                archives=[
+                    BulkArchiveSpec(
+                        archive_name="stub_bulk",
+                        url="https://example.invalid/bulk.csv",
+                        file_roles=["reports"],
+                        expected_format="csv",
+                        cycle_year=cycle_year,
+                    )
+                ],
+            )
+
+        def download_bulk_archive(self, archive: BulkArchiveSpec, dest_dir: Path) -> DownloadedArchive:
+            p = dest_dir / "reports.csv"
+            p.write_text("id\n1\n", encoding="utf-8")
+            return DownloadedArchive(
+                archive_name=archive.archive_name,
+                source_system=source,
+                local_path=p,
+                file_sha256="a" * 64,
+                size_bytes=5,
+                extracted_files={"reports": p},
+            )
+
+        def validate_file_schema(self, file_role: str, file_path: Path) -> SchemaValidationResult:
+            return SchemaValidationResult(
+                is_valid=True,
+                file_role=file_role,
+                file_path=file_path,
+                schedule="reports",
+                row_count=1,
+            )
+
+        def parse_reports_and_lines(self, file_paths: dict[str, Path], batch_id: str) -> ParsedBatch:
+            return self._batch.model_copy(update={"batch_id": batch_id})
+
+        def expected_filing_calendar(self, cycle_year: int) -> list[ExpectedFilingRule]:
+            return []
+
+        def official_filing_url(self, agency_filing_id: str, is_misc: bool = False) -> str:
+            return f"https://peachfile.ethics.ga.gov/public/report/{agency_filing_id}"
+
+        def official_committee_url(self, agency_filer_id: str) -> str:
+            return f"https://peachfile.ethics.ga.gov/public/filer/{agency_filer_id}"
+
+        def coverage_exclusions(self) -> list[CoverageExclusion]:
+            return []
+
+    comm = make_committee(filer_id=filer_id, source_system=source, name="Harris Committee").model_copy(
+        update={"committee_ns_id": comm_ns}
+    )
+    lr_v1 = make_logical_report(
+        logical_id=f"{source}:logical:cal-v1",
+        source_system=source,
+        filer_id=filer_id,
+        report_family="quarterly",
+        period_start=date(2026, 1, 1),
+        period_end=date(2026, 3, 31),
+    ).model_copy(update={"committee_ns_id": comm_ns})
+    rv_v1 = make_report_version(
+        filing_id="ga-guid-v1",
+        logical_id=lr_v1.logical_report_id,
+        source_system=source,
+        agency_filed_at=datetime(2026, 4, 10, 12, 0, tzinfo=timezone.utc),
+        tier="verified",
+        is_verified=True,
+        beginning_balance_cents=None,
+        raised_cents=100000,
+        spent_cents=50000,
+        cash_on_hand_cents=None,
+    ).model_copy(update={"agency_amendment_id": "1"})
+    lines_v1 = [
+        make_line(
+            filing_id="ga-guid-v1",
+            item_id="tcon:1",
+            source_system=source,
+            schedule="receipts",
+            tx_code="TCON",
+            amount_cents=100000,
+            direction="in",
+        ),
+        make_line(
+            filing_id="ga-guid-v1",
+            item_id="texp:1",
+            source_system=source,
+            schedule="expenditures",
+            tx_code="TEXP",
+            amount_cents=50000,
+            direction="out",
+            participant_role="payee",
+        ),
+    ]
+
+    # Fast Tier stub for the EXACT SAME filing (ga-guid-v1, amendment_id='1') with $0 / no lines
+    fast_stub_v1 = RecentFilingStub(
+        source_system=source,
+        agency_filing_id="ga-guid-v1",
+        agency_amendment_id="1",
+        agency_filer_id=filer_id,
+        committee_ns_id=comm_ns,
+        committee_name=comm.name,
+        agency_report_type_id="CCDR",
+        agency_report_type_desc="2026 Q1 CCDR",
+        report_family="quarterly",
+        is_fast_notice=False,
+        filing_year=2026,
+        period_start=date(2026, 1, 1),
+        period_end=date(2026, 3, 31),
+        agency_filed_at=datetime(2026, 4, 10, 12, 0, tzinfo=timezone.utc),
+        raised_cents=0,
+        spent_cents=0,
+        official_url="https://peachfile.ethics.ga.gov/public/report/ga-guid-v1",
+    )
+    fast_bundle_v1 = ParsedReportBundle(
+        committee=comm,
+        logical_report=lr_v1,
+        version=rv_v1.model_copy(
+            update={
+                "tier": "fast",
+                "is_verified": False,
+                "raised_cents": 0,
+                "spent_cents": 0,
+                "dataset_name": "fast_index",
+            }
+        ),
+        lines=[],
+    )
+
+    verified_batch = make_batch(
+        source_system=source,
+        committees=[comm],
+        logical_reports=[lr_v1],
+        versions=[rv_v1],
+        lines=lines_v1,
+    )
+    ad1 = _StubAdapter(batch=verified_batch, stubs=[fast_stub_v1], bundles={"ga-guid-v1": fast_bundle_v1})
+
+    # 1. Ingest Verified Tier first
+    res_ver = ingest_verified_from_adapter(
+        db_conn,
+        ad1,
+        cycle_year=2026,
+        data_dir=tmp_path / "data1",
+        backfill_amendments=0,
+    )
+    assert res_ver.reports_ingested == 1
+
+    # 2. Run Fast Tier poll for the same filing — MUST NOT downgrade or erase lines!
+    res_fast = ingest_fast_tier_from_adapter(db_conn, ad1, limit=10)
+    assert res_fast.reports_ingested == 0
+
+    with db_conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT tier, is_verified, raised_cents, spent_cents, reconciliation_status
+            FROM report_versions
+            WHERE version_id = %s;
+            """,
+            (rv_v1.version_id,),
+        )
+        row_v1 = cur.fetchone()
+        cur.execute(
+            "SELECT count(*)::int AS cnt FROM reported_lines WHERE version_id = %s;",
+            (rv_v1.version_id,),
+        )
+        line_cnt = cur.fetchone()["cnt"]
+
+    assert row_v1["tier"] == "verified"
+    assert row_v1["is_verified"] is True
+    assert row_v1["raised_cents"] == 100000
+    assert row_v1["spent_cents"] == 50000
+    assert row_v1["reconciliation_status"] == "matched"
+    assert line_cnt == 2
+
+    # 3. Also test Fast -> Verified upgrade when Fast stub omitted previous_agency_filing_id
+    lr_v2 = make_logical_report(
+        logical_id=f"{source}:logical:cal-v2",
+        source_system=source,
+        filer_id=filer_id,
+        report_family="quarterly",
+        period_start=date(2026, 4, 1),
+        period_end=date(2026, 6, 30),
+    ).model_copy(update={"committee_ns_id": comm_ns})
+    fast_stub_v2 = RecentFilingStub(
+        source_system=source,
+        agency_filing_id="ga-guid-v2",
+        agency_amendment_id="2",
+        agency_filer_id=filer_id,
+        committee_ns_id=comm_ns,
+        committee_name=comm.name,
+        agency_report_type_id="CCDR",
+        agency_report_type_desc="2026 Q2 CCDR",
+        report_family="quarterly",
+        is_fast_notice=False,
+        filing_year=2026,
+        period_start=date(2026, 4, 1),
+        period_end=date(2026, 6, 30),
+        agency_filed_at=datetime(2026, 4, 20, 12, 0, tzinfo=timezone.utc),
+        is_amendment=False,
+        previous_agency_filing_id=None,
+        raised_cents=0,
+        spent_cents=0,
+        official_url="https://peachfile.ethics.ga.gov/public/report/ga-guid-v2",
+    )
+    rv_v2_fast = make_report_version(
+        filing_id="ga-guid-v2",
+        logical_id=lr_v2.logical_report_id,
+        source_system=source,
+        agency_filed_at=datetime(2026, 4, 20, 12, 0, tzinfo=timezone.utc),
+        tier="fast",
+        is_verified=False,
+        beginning_balance_cents=None,
+        raised_cents=0,
+        spent_cents=0,
+        cash_on_hand_cents=None,
+    ).model_copy(update={"agency_amendment_id": "2", "previous_agency_filing_id": None, "version_status": "original"})
+    fast_bundle_v2 = ParsedReportBundle(
+        committee=comm,
+        logical_report=lr_v2,
+        version=rv_v2_fast,
+        lines=[],
+    )
+    ad2_fast = _StubAdapter(batch=verified_batch, stubs=[fast_stub_v2], bundles={"ga-guid-v2": fast_bundle_v2})
+    ingest_fast_tier_from_adapter(db_conn, ad2_fast, limit=10)
+
+    # Now Verified Tier arrives with full totals, lines, and previous_agency_filing_id="ga-guid-v1"
+    rv_v2_ver = rv_v2_fast.model_copy(
+        update={
+            "tier": "verified",
+            "is_verified": True,
+            "previous_agency_filing_id": "ga-guid-v1",
+            "version_status": "full_replacement",
+            "raised_cents": 125000,
+            "spent_cents": 50000,
+        }
+    )
+    lines_v2 = [
+        make_line(
+            filing_id="ga-guid-v2",
+            item_id="tcon:2",
+            source_system=source,
+            schedule="receipts",
+            tx_code="TCON",
+            amount_cents=125000,
+            direction="in",
+        ),
+        make_line(
+            filing_id="ga-guid-v2",
+            item_id="texp:2",
+            source_system=source,
+            schedule="expenditures",
+            tx_code="TEXP",
+            amount_cents=50000,
+            direction="out",
+            participant_role="payee",
+        ),
+    ]
+    ver_batch_2 = make_batch(
+        source_system=source,
+        committees=[comm],
+        logical_reports=[lr_v2],
+        versions=[rv_v2_ver],
+        lines=lines_v2,
+    )
+    ad2_ver = _StubAdapter(batch=ver_batch_2, stubs=[], bundles={})
+    res_up = ingest_verified_from_adapter(
+        db_conn,
+        ad2_ver,
+        cycle_year=2026,
+        data_dir=tmp_path / "data2",
+        backfill_amendments=0,
+    )
+    assert res_up.reports_ingested == 1
+
+    with db_conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT tier, is_verified, previous_agency_filing_id, version_status,
+                   raised_cents, spent_cents, reconciliation_status
+            FROM report_versions
+            WHERE version_id = %s;
+            """,
+            (rv_v2_ver.version_id,),
+        )
+        row_v2 = cur.fetchone()
+        cur.execute(
+            "SELECT superseded_at FROM report_versions WHERE version_id = %s;",
+            (rv_v1.version_id,),
+        )
+        v1_sup = cur.fetchone()["superseded_at"]
+
+    assert row_v2["tier"] == "verified"
+    assert row_v2["is_verified"] is True
+    assert row_v2["previous_agency_filing_id"] == "ga-guid-v1"
+    assert row_v2["version_status"] == "full_replacement"
+    assert row_v2["raised_cents"] == 125000
+    assert row_v2["reconciliation_status"] == "matched"
+    assert v1_sup is not None
+
+    audit = verify_reconciliation_invariants(db_conn, source_system=source)
+    assert audit.our_bug_count == 0

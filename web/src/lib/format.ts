@@ -89,6 +89,10 @@ export function formatReportFamily(family: string | null | undefined): string {
       return "Year-End Report";
     case "semiannual":
       return "Semiannual Report";
+    case "quarterly":
+      return "Quarterly Report";
+    case "periodic":
+      return "Periodic Report";
     case "monthly":
       return "Monthly Report";
     case "runoff":

@@ -84,9 +84,10 @@ export default async function DisclosureAboutPage() {
             <strong>Notice Coverage Rule:</strong> Fast-tier notices (MA
             deposit/late notices; TX Special Session and Daily Pre-Election
             telegram notices; WA Form C-3 bank deposit notices; CA Form 497
-            24-hour contribution notices) are linked to covering periodic filings
-            via <code>covered_by_report_id</code> and are never merged into
-            periodic totals using fuzzy row matching.
+            24-hour contribution notices; IL Schedule A-1/B-1 notices; GA
+            Two-Day Reports; AR and CT supplemental notices) are linked to
+            covering periodic filings via <code>covered_by_report_id</code> and
+            are never merged into periodic totals using fuzzy row matching.
           </li>
           <li>
             <strong>Unresolved Amendment Lineage:</strong> When conflicting or
@@ -152,6 +153,97 @@ export default async function DisclosureAboutPage() {
             omitted rather than estimated. State PCFB public matching funds
             (Schedules S/T/U) are included; NYC Campaign Finance Board local
             filings and federal FEC committees are tracked separately.
+          </li>
+          <li>
+            <strong>Colorado SOS TRACER Coverage Exclusions:</strong> Bulk
+            TRACER zipped CSV exports (<code>ContributionData</code>,{" "}
+            <code>ExpenditureData</code>, <code>LoanData</code>) publish
+            without a separate cover-sheet summary file; period raised and spent
+            totals are deterministically derived from active non-superseded
+            transactions, loans are tracked separately from operating totals, and{" "}
+            <code>cash_on_hand</code> is omitted rather than estimated.
+            Superseded rows replaced via <code>AmendedRecordID</code> are
+            excluded from active sums while preserving replacement versions.
+            Federal FEC committees and local filers outside TRACER are excluded.
+          </li>
+          <li>
+            <strong>Pennsylvania DOS Coverage Exclusions:</strong> Annual{" "}
+            <code>2026.zip</code> exports cover filers reporting to the
+            Pennsylvania Department of State (county-only filers and federal
+            FEC committees are excluded). Because <code>filer_2026.txt</code>{" "}
+            publishes Beginning Balance, Monetary Contributions, and In-Kind
+            totals without cover-sheet Expense or Ending Balance fields, period
+            spent is schedule-derived from <code>expense_2026.txt</code> and{" "}
+            <code>cash_on_hand</code> is omitted; debts (
+            <code>debt_2026.txt</code>) and in-kind/other-receipt schedules
+            follow DSEB-502 separation rules. Note that Pennsylvania&apos;s
+            interactive query site uses an Incapsula WAF while bulk data ZIPs are
+            published directly on <code>pa.gov</code>.
+          </li>
+          <li>
+            <strong>Illinois ISBE Coverage Exclusions:</strong> Daily IDIS TSV
+            exports cover committees registered with the Illinois State Board of
+            Elections (local-only committees outside ISBE and federal FEC
+            committees are excluded). <code>D2Totals.txt</code> cover sheets
+            track In-Kind receipts (<code>5A</code>) and Investments/Debts
+            separately from <code>TotalReceipts</code> and{" "}
+            <code>TotalExpend</code>; Schedule A-1 and B-1 notices link to
+            covering quarterly D-2 filings via{" "}
+            <code>covered_by_report_id</code>. Rows marked{" "}
+            <code>RedactionRequested=True</code> have protected personal
+            residential identifiers redacted prior to indexing or display.
+          </li>
+          <li>
+            <strong>Georgia Ethics Commission (PeachFile) Coverage Exclusions:</strong>{" "}
+            Tracks electronic filings published via the PeachFile public API and
+            bulk CSV exports (<code>TCON</code>, <code>TEXP</code>,{" "}
+            <code>TINVT</code>). Paper-filed reports (
+            <code>isPaperFile=True</code>) are labeled as paper-keyed without
+            itemized bulk lines, historical superseded versions omitted from
+            latest-state bulk CSVs are preserved with version lineage, Two-Day
+            and IE notices link via <code>covered_by_report_id</code>, and
+            federal FEC committees are excluded.
+          </li>
+          <li>
+            <strong>Arkansas SOS Coverage Exclusions:</strong> Tracks state,
+            county, and local electronic filings published via the Arkansas
+            Secretary of State Ethics Disclosures API and bulk CSV exports (
+            <code>TCON</code>, <code>TEXP</code>). Paper-keyed reports,
+            historical superseded versions omitted from latest-state bulk CSVs,
+            supplemental notices (linked via <code>covered_by_report_id</code>),
+            and federal FEC committees follow identical deterministic scope rules.
+          </li>
+          <li>
+            <strong>New Mexico SOS CFIS Coverage Exclusions:</strong> Tracks
+            2026 electronic filings published via{" "}
+            <code>login.cfis.sos.state.nm.us</code> (<code>CON_2026.csv</code>{" "}
+            and <code>EXP_2026.csv</code>) using schedule-derived period totals
+            with loans separated and <code>cash_on_hand</code> omitted; federal
+            FEC committees are excluded.{" "}
+            <strong>Scheduled March 2027 ZiaFile Migration Notice:</strong>{" "}
+            New Mexico SOS is scheduled to transition from legacy CFIS to{" "}
+            <strong>ZiaFile</strong> in <strong>March 2027</strong>; strict
+            fail-closed schema checks will quarantine ingestion cleanly if
+            upstream endpoints or CSV headers change at cutover.
+          </li>
+          <li>
+            <strong>Connecticut SEEC (eCRIS) Coverage Exclusions:</strong>{" "}
+            Tracks 2026 electronic candidate/exploratory and party/PAC filings
+            published via SEEC eCRIS bulk CSV exports (merged by{" "}
+            <code>Committee ID</code> and <code>Report ID</code>) with
+            schedule-derived operating totals, separate tracking of non-cash
+            offsets, and supplemental/IE notice separation. Federal FEC
+            committees and legacy paper-only municipal filings outside eCRIS are
+            excluded.
+          </li>
+          <li>
+            <strong>Virginia SBE (Access-Gated / Currently Paused):</strong>{" "}
+            Virginia Department of Elections CSV endpoints (
+            <code>apps.elections.virginia.gov</code>) are currently excluded
+            because upstream Akamai edge filtering returns{" "}
+            <code>HTTP 403 Access Denied</code> to polite, unauthenticated
+            automated clients. Per portal policy, we never circumvent WAFs or
+            access gates.
           </li>
         </ul>
         <p className="small" style={{ marginBottom: 0 }}>

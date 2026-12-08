@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { getJurisdiction, SUPPORTED_SOURCES } from "../../src/lib/jurisdictions";
 
 async function assertWcagBaseline(page: Page) {
   // Skip-to-content link exists and points to #main-content
@@ -52,7 +53,7 @@ test.describe("Open Disclosure Portal — Strictly Headless E2E & WCAG 2.1 AA", 
     expect(Array.isArray(body.statuses)).toBe(true);
   });
 
-  test("home page renders StatusBar, search, coverage exclusions, and live feed", async ({
+  test("home page renders StatusBar aggregate drawer, 12 jurisdiction chips, search, coverage exclusions, and live feed", async ({
     page,
   }) => {
     const res = await page.goto("/");
@@ -63,6 +64,34 @@ test.describe("Open Disclosure Portal — Strictly Headless E2E & WCAG 2.1 AA", 
     await expect(page.locator('[role="status"]').first()).toBeVisible();
     await expect(page.getByText(/as reported by the filer/i).first()).toBeVisible();
     await expect(page.getByRole("heading", { name: /Live Filings Feed/i })).toBeVisible();
+
+    // Verify JurisdictionTabs renders All (12) + all 12 state chips
+    const nav = page.locator('nav[aria-label="Jurisdiction filter"]');
+    await expect(
+      nav.getByRole("link", { name: new RegExp(`All ${SUPPORTED_SOURCES.length} states`, "i") })
+    ).toBeVisible();
+    for (const src of SUPPORTED_SOURCES) {
+      const j = getJurisdiction(src);
+      await expect(
+        nav.getByRole("link", { name: `${j.stateName} (${j.agencyShort})` })
+      ).toBeVisible();
+    }
+
+    // Verify StatusBar aggregate summary + <details> toggle when >1 jurisdiction is live
+    const statusDetails = page.locator("details.status-details");
+    if ((await statusDetails.count()) > 0) {
+      await expect(page.locator(".status-summary-row")).toContainText(
+        /jurisdictions live/i
+      );
+      await expect(statusDetails).not.toHaveAttribute("open", "");
+      await statusDetails.locator("summary").click();
+      await expect(statusDetails).toHaveAttribute("open", "");
+      await expect(
+        statusDetails.locator(".status-details-list dl.status-metrics").first()
+      ).toBeVisible();
+      await statusDetails.locator("summary").click();
+      await expect(statusDetails).not.toHaveAttribute("open", "");
+    }
 
     // Check mobile viewport (375x812) has zero horizontal page overflow
     await page.setViewportSize({ width: 375, height: 812 });
@@ -103,7 +132,7 @@ test.describe("Open Disclosure Portal — Strictly Headless E2E & WCAG 2.1 AA", 
     expect(JSON.stringify(payload)).not.toContain("raw_street_address");
   });
 
-  test("committee profile shows cover-sheet-first summary, watchlist toggle, OCPF link, and CSV export", async ({
+  test("committee profile shows cover-sheet-first summary, watchlist toggle, official agency link, and CSV export", async ({
     page,
     request,
   }) => {
@@ -130,7 +159,22 @@ test.describe("Open Disclosure Portal — Strictly Headless E2E & WCAG 2.1 AA", 
     await expect(
       page
         .locator(
-          'a[href*="ocpf.us"], a[href*="ethics.texas.gov"], a[href*="pdc.wa.gov"], a[href*="cal-access.sos.ca.gov"], a[href*="elections.ny.gov"], a[href*="data.ny.gov"]'
+          [
+            'a[href*="ocpf.us"]',
+            'a[href*="ethics.texas.gov"]',
+            'a[href*="pdc.wa.gov"]',
+            'a[href*="cal-access.sos.ca.gov"]',
+            'a[href*="elections.ny.gov"]',
+            'a[href*="data.ny.gov"]',
+            'a[href*="tracer.sos.colorado.gov"]',
+            'a[href*="pa.gov"]',
+            'a[href*="campaignfinanceonline.pa.gov"]',
+            'a[href*="elections.il.gov"]',
+            'a[href*="peachfile.ethics.ga.gov"]',
+            'a[href*="sos.arkansas.gov"]',
+            'a[href*="sos.state.nm.us"]',
+            'a[href*="seec.ct.gov"]',
+          ].join(", ")
         )
         .first()
     ).toBeVisible();
@@ -237,14 +281,22 @@ test.describe("Open Disclosure Portal — Strictly Headless E2E & WCAG 2.1 AA", 
     }
   });
 
-  test("multi-state jurisdiction filter tabs work across MA, TX, WA, CA, and NY", async ({
+  test("multi-state jurisdiction filter tabs work across all 12 supported states", async ({
     page,
     request,
   }) => {
-    for (const src of ["ma_ocpf", "tx_tec", "wa_pdc", "ca_calaccess", "ny_nysboe"]) {
+    expect(SUPPORTED_SOURCES.length).toBe(12);
+    for (const src of SUPPORTED_SOURCES) {
+      await page.setViewportSize({ width: 1280, height: 800 });
       const res = await page.goto(`/?source=${src}`);
       expect(res?.status()).toBe(200);
       await assertWcagBaseline(page);
+
+      await page.setViewportSize({ width: 375, height: 812 });
+      const overflowMobile = await page.evaluate(() => {
+        return document.documentElement.scrollWidth > window.innerWidth;
+      });
+      expect(overflowMobile).toBe(false);
 
       const apiRes = await request.get(`/api/search?q=committee&source=${src}`);
       expect(apiRes.status()).toBe(200);

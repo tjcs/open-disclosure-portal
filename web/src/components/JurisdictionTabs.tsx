@@ -1,13 +1,5 @@
 import Link from "next/link";
-
-const OPTIONS = [
-  { value: "", label: "All States" },
-  { value: "ma_ocpf", label: "Massachusetts (OCPF)" },
-  { value: "tx_tec", label: "Texas (TEC)" },
-  { value: "wa_pdc", label: "Washington (PDC)" },
-  { value: "ca_calaccess", label: "California (CAL-ACCESS)" },
-  { value: "ny_nysboe", label: "New York (NYSBOE)" },
-] as const;
+import { getJurisdiction, SUPPORTED_SOURCES } from "@/lib/jurisdictions";
 
 export function JurisdictionTabs({
   basePath,
@@ -18,17 +10,25 @@ export function JurisdictionTabs({
   selectedSource: string;
   extraParams?: Record<string, string>;
 }) {
+  const options = [
+    {
+      value: "",
+      label: `All (${SUPPORTED_SOURCES.length})`,
+      fullLabel: `All ${SUPPORTED_SOURCES.length} states`,
+    },
+    ...SUPPORTED_SOURCES.map((src) => {
+      const j = getJurisdiction(src);
+      return {
+        value: src,
+        label: j.stateCode,
+        fullLabel: `${j.stateName} (${j.agencyShort})`,
+      };
+    }),
+  ];
+
   return (
-    <nav
-      aria-label="Jurisdiction filter"
-      style={{
-        display: "flex",
-        flexWrap: "wrap",
-        gap: "0.5rem",
-        marginBottom: "1rem",
-      }}
-    >
-      {OPTIONS.map((opt) => {
+    <nav aria-label="Jurisdiction filter" className="jurisdiction-tabs">
+      {options.map((opt) => {
         const params = new URLSearchParams();
         for (const [k, v] of Object.entries(extraParams)) {
           if (v) params.set(k, v);
@@ -42,8 +42,13 @@ export function JurisdictionTabs({
             key={opt.value || "all"}
             href={href}
             aria-current={active ? "page" : undefined}
-            className={active ? "btn btn-primary" : "btn btn-secondary"}
-            style={{ minHeight: "36px", padding: "0.35rem 0.75rem", fontSize: "0.875rem" }}
+            aria-label={opt.fullLabel}
+            title={opt.fullLabel}
+            className={
+              active
+                ? "btn btn-primary jurisdiction-chip"
+                : "btn btn-secondary jurisdiction-chip"
+            }
           >
             {opt.label}
           </Link>

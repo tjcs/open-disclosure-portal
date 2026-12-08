@@ -187,6 +187,58 @@ a:hover {
   margin-bottom: 1.25rem;
 }
 
+.status-aggregate {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.status-summary-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.6rem;
+  font-size: 0.9rem;
+  color: var(--text-primary);
+}
+
+.status-details summary {
+  cursor: pointer;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--accent);
+  padding: 0.25rem 0;
+  list-style-position: inside;
+}
+
+.status-details summary:hover {
+  color: var(--accent-hover);
+  text-decoration: underline;
+}
+
+.status-details-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  margin-top: 0.65rem;
+  padding-top: 0.65rem;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.jurisdiction-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-bottom: 1rem;
+}
+
+.jurisdiction-chip {
+  min-height: 36px;
+  padding: 0.3rem 0.65rem;
+  font-size: 0.875rem;
+  white-space: nowrap;
+}
+
 .status-metrics {
   display: flex;
   flex-wrap: wrap;

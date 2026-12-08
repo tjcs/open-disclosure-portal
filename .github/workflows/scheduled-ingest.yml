@@ -1,10 +1,10 @@
-name: Scheduled Multi-State Ingestion (MA, TX, WA, CA, NY)
+name: Scheduled Multi-State Ingestion (12 States)
 
 on:
   schedule:
-    # Nightly Verified Tier at 12:15 UTC (~7:15 AM ET, after MA, TX, WA, CA, and NY Open Data updates)
+    # Nightly Verified Tier at 12:15 UTC + Fast Tier poll across all 12 jurisdictions
     - cron: "15 12 * * *"
-    # Fast Tier recent-filings poll every 30 minutes (MA OCPF + WA PDC + NY NYSBOE)
+    # Fast Tier recent-filings poll every 30 minutes (MA OCPF, WA PDC, NY NYSBOE, GA PeachFile, AR SOS)
     - cron: "*/30 * * * *"
   workflow_dispatch:
     inputs:
@@ -29,30 +29,17 @@ on:
           - wa_pdc
           - ca_calaccess
           - ny_nysboe
+          - co_tracer
+          - pa_dos
+          - il_isbe
+          - ga_peachfile
+          - ar_sos
+          - nm_cfis
+          - ct_seec
       cycle_year:
         description: "Cycle year to ingest"
         required: false
         default: "2026"
-        type: string
-      tx_limit_reports:
-        description: "Optional report cap for TX TEC verified run (blank = full 2026 cycle)"
-        required: false
-        default: ""
-        type: string
-      wa_limit_reports:
-        description: "Optional report cap for WA PDC verified run (blank = full 2026 cycle)"
-        required: false
-        default: ""
-        type: string
-      ca_limit_reports:
-        description: "Optional report cap for CA CAL-ACCESS verified run (blank = full 2026 cycle)"
-        required: false
-        default: ""
-        type: string
-      ny_limit_reports:
-        description: "Optional report cap for NY NYSBOE verified run (blank = full 2026 cycle)"
-        required: false
-        default: ""
         type: string
 
 concurrency:
@@ -60,9 +47,117 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  ingest:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run_verified: ${{ steps.plan.outputs.run_verified }}
+      run_fast: ${{ steps.plan.outputs.run_fast }}
+      year: ${{ steps.plan.outputs.year }}
+      verified_matrix: ${{ steps.plan.outputs.verified_matrix }}
+      fast_matrix: ${{ steps.plan.outputs.fast_matrix }}
+    steps:
+      - name: Compute ingestion matrix and run mode
+        id: plan
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_SCHEDULE: ${{ github.event.schedule }}
+          INPUT_MODE: ${{ inputs.mode }}
+          INPUT_SOURCE: ${{ inputs.source }}
+          INPUT_YEAR: ${{ inputs.cycle_year }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+
+          ALL_VERIFIED = [
+              "ma_ocpf",
+              "tx_tec",
+              "wa_pdc",
+              "ca_calaccess",
+              "ny_nysboe",
+              "co_tracer",
+              "pa_dos",
+              "il_isbe",
+              "ga_peachfile",
+              "ar_sos",
+              "nm_cfis",
+              "ct_seec",
+          ]
+          ALL_FAST = [
+              "ma_ocpf",
+              "wa_pdc",
+              "ny_nysboe",
+              "ga_peachfile",
+              "ar_sos",
+          ]
+
+          event_name = os.environ.get("EVENT_NAME", "")
+          schedule = os.environ.get("EVENT_SCHEDULE", "")
+          if event_name == "workflow_dispatch":
+              mode = os.environ.get("INPUT_MODE", "verified")
+              run_verified = mode in ("verified", "both")
+              run_fast = mode in ("fast", "both")
+              source = os.environ.get("INPUT_SOURCE", "all") or "all"
+              year = (os.environ.get("INPUT_YEAR", "2026") or "2026").strip()
+          elif schedule == "15 12 * * *":
+              run_verified = True
+              run_fast = True
+              source = "all"
+              year = "2026"
+          else:
+              run_verified = False
+              run_fast = True
+              source = "all"
+              year = "2026"
+
+          if source == "all":
+              verified_matrix = ALL_VERIFIED if run_verified else []
+              fast_matrix = ALL_FAST if run_fast else []
+          else:
+              verified_matrix = [source] if run_verified else []
+              fast_matrix = [source] if (run_fast and source in ALL_FAST) else []
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"run_verified={'true' if run_verified else 'false'}\n")
+              out.write(f"run_fast={'true' if run_fast else 'false'}\n")
+              out.write(f"year={year}\n")
+              out.write(f"verified_matrix={json.dumps(verified_matrix)}\n")
+              out.write(f"fast_matrix={json.dumps(fast_matrix)}\n")
+          PY
+
+  migrate:
+    needs: [plan]
+    if: needs.plan.outputs.run_verified == 'true' || needs.plan.outputs.run_fast == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      DATABASE_ADMIN_URL: ${{ secrets.DATABASE_ADMIN_URL }}
+      DATABASE_PORTAL_URL: ${{ secrets.DATABASE_PORTAL_URL }}
+      ODP_PORTAL_RO_PASSWORD: ${{ secrets.ODP_PORTAL_RO_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.13"
+      - name: Install Python dependencies
+        run: |
+          uv venv --clear --python 3.13 .venv
+          uv pip install --python .venv/bin/python -e "."
+      - name: Ensure Neon migrations & odp_portal_ro grants
+        run: .venv/bin/python -m db.migrate
+
+  verified-ingest:
+    needs: [plan, migrate]
+    if: needs.plan.outputs.run_verified == 'true' && needs.plan.outputs.verified_matrix != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        source: ${{ fromJson(needs.plan.outputs.verified_matrix) }}
     env:
       DATABASE_ADMIN_URL: ${{ secrets.DATABASE_ADMIN_URL }}
       DATABASE_PORTAL_URL: ${{ secrets.DATABASE_PORTAL_URL }}
@@ -78,129 +173,134 @@ jobs:
           uv venv --clear --python 3.13 .venv
           uv pip install --python .venv/bin/python -e "."
 
-      - name: Determine run mode
-        id: mode
-        run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "run_verified=$([ "${{ inputs.mode }}" = "verified" ] || [ "${{ inputs.mode }}" = "both" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
-            echo "run_fast=$([ "${{ inputs.mode }}" = "fast" ] || [ "${{ inputs.mode }}" = "both" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
-            echo "source=${{ inputs.source }}" >> "$GITHUB_OUTPUT"
-            echo "year=${{ inputs.cycle_year }}" >> "$GITHUB_OUTPUT"
-            echo "tx_limit=${{ inputs.tx_limit_reports }}" >> "$GITHUB_OUTPUT"
-            echo "wa_limit=${{ inputs.wa_limit_reports }}" >> "$GITHUB_OUTPUT"
-            echo "ca_limit=${{ inputs.ca_limit_reports }}" >> "$GITHUB_OUTPUT"
-            echo "ny_limit=${{ inputs.ny_limit_reports }}" >> "$GITHUB_OUTPUT"
-          elif [ "${{ github.event.schedule }}" = "15 12 * * *" ]; then
-            echo "run_verified=true" >> "$GITHUB_OUTPUT"
-            echo "run_fast=true" >> "$GITHUB_OUTPUT"
-            echo "source=all" >> "$GITHUB_OUTPUT"
-            echo "year=2026" >> "$GITHUB_OUTPUT"
-            echo "tx_limit=" >> "$GITHUB_OUTPUT"
-            echo "wa_limit=" >> "$GITHUB_OUTPUT"
-            echo "ca_limit=" >> "$GITHUB_OUTPUT"
-            echo "ny_limit=" >> "$GITHUB_OUTPUT"
-          else
-            echo "run_verified=false" >> "$GITHUB_OUTPUT"
-            echo "run_fast=true" >> "$GITHUB_OUTPUT"
-            echo "source=all" >> "$GITHUB_OUTPUT"
-            echo "year=2026" >> "$GITHUB_OUTPUT"
-            echo "tx_limit=" >> "$GITHUB_OUTPUT"
-            echo "wa_limit=" >> "$GITHUB_OUTPUT"
-            echo "ca_limit=" >> "$GITHUB_OUTPUT"
-            echo "ny_limit=" >> "$GITHUB_OUTPUT"
-          fi
-
       - name: Restore WA PDC userdata disk cache
-        if: steps.mode.outputs.source == 'all' || steps.mode.outputs.source == 'wa_pdc'
+        if: matrix.source == 'wa_pdc'
         uses: actions/cache@v4
         with:
           path: /tmp/odp-data/wa_pdc/*/userdata_cache
-          key: wa-userdata-cache-${{ steps.mode.outputs.year }}-${{ github.run_id }}
+          key: wa-userdata-cache-${{ needs.plan.outputs.year }}-${{ github.run_id }}
           restore-keys: |
-            wa-userdata-cache-${{ steps.mode.outputs.year }}-
+            wa-userdata-cache-${{ needs.plan.outputs.year }}-
 
-      - name: Ensure Neon migrations & odp_portal_ro grants
-        run: .venv/bin/python -m db.migrate
+      - name: Restore GA/AR Ethics Portal disk cache
+        if: matrix.source == 'ga_peachfile' || matrix.source == 'ar_sos'
+        uses: actions/cache@v4
+        with:
+          path: /tmp/odp-data/${{ matrix.source }}/*/cache
+          key: ethics-cache-${{ matrix.source }}-${{ needs.plan.outputs.year }}-${{ github.run_id }}
+          restore-keys: |
+            ethics-cache-${{ matrix.source }}-${{ needs.plan.outputs.year }}-
 
-      - name: Verified Tier — Massachusetts OCPF
-        if: steps.mode.outputs.run_verified == 'true' && (steps.mode.outputs.source == 'all' || steps.mode.outputs.source == 'ma_ocpf')
+      - name: Verified Tier ingest & detectors (${{ matrix.source }})
         shell: bash
         run: |
           set -euo pipefail
-          .venv/bin/python -m odp.cli ingest --source ma_ocpf --year "${{ steps.mode.outputs.year }}" --backfill-amendments 25 | tee /tmp/cadence-ma-verified.json
-          .venv/bin/python -m odp.cli run-detectors --source ma_ocpf --year "${{ steps.mode.outputs.year }}" | tee /tmp/cadence-ma-detectors.json
-
-      - name: Verified Tier — Texas TEC
-        if: steps.mode.outputs.run_verified == 'true' && (steps.mode.outputs.source == 'all' || steps.mode.outputs.source == 'tx_tec')
-        shell: bash
-        run: |
-          set -euo pipefail
-          EXTRA_ARGS=""
-          if [ -n "${{ steps.mode.outputs.tx_limit }}" ]; then
-            EXTRA_ARGS="--limit-reports ${{ steps.mode.outputs.tx_limit }}"
+          BACKFILL=0
+          if [ "${{ matrix.source }}" = "wa_pdc" ]; then
+            BACKFILL=10
+          elif [ "${{ matrix.source }}" = "ma_ocpf" ]; then
+            BACKFILL=25
           fi
-          .venv/bin/python -m odp.cli ingest --source tx_tec --year "${{ steps.mode.outputs.year }}" --backfill-amendments 0 $EXTRA_ARGS | tee /tmp/cadence-tx-verified.json
-          .venv/bin/python -m odp.cli run-detectors --source tx_tec --year "${{ steps.mode.outputs.year }}" | tee /tmp/cadence-tx-detectors.json
+          .venv/bin/python -m odp.cli ingest \
+            --source "${{ matrix.source }}" \
+            --year "${{ needs.plan.outputs.year }}" \
+            --backfill-amendments "$BACKFILL" \
+            | tee "/tmp/cadence-${{ matrix.source }}-verified.json"
+          .venv/bin/python -m odp.cli run-detectors \
+            --source "${{ matrix.source }}" \
+            --year "${{ needs.plan.outputs.year }}" \
+            | tee "/tmp/cadence-${{ matrix.source }}-detectors.json"
 
-      - name: Verified Tier — Washington PDC
-        if: steps.mode.outputs.run_verified == 'true' && (steps.mode.outputs.source == 'all' || steps.mode.outputs.source == 'wa_pdc')
+      - name: Clean large temporary downloads (preserve disk caches)
+        if: always()
         shell: bash
         run: |
-          set -euo pipefail
-          EXTRA_ARGS=""
-          if [ -n "${{ steps.mode.outputs.wa_limit }}" ]; then
-            EXTRA_ARGS="--limit-reports ${{ steps.mode.outputs.wa_limit }}"
+          if [ "${{ matrix.source }}" = "wa_pdc" ]; then
+            rm -rf /tmp/odp-data/wa_pdc/*/wa_pdc_*_snapshot
+          elif [ "${{ matrix.source }}" = "ga_peachfile" ] || [ "${{ matrix.source }}" = "ar_sos" ]; then
+            rm -rf "/tmp/odp-data/${{ matrix.source }}"/*/raw
+          else
+            rm -rf "/tmp/odp-data/${{ matrix.source }}"
           fi
-          .venv/bin/python -m odp.cli ingest --source wa_pdc --year "${{ steps.mode.outputs.year }}" --backfill-amendments 10 $EXTRA_ARGS | tee /tmp/cadence-wa-verified.json
-          .venv/bin/python -m odp.cli run-detectors --source wa_pdc --year "${{ steps.mode.outputs.year }}" | tee /tmp/cadence-wa-detectors.json
-          rm -rf /tmp/odp-data/wa_pdc/*/wa_pdc_*_snapshot
 
-      - name: Verified Tier — California SOS CAL-ACCESS
-        if: steps.mode.outputs.run_verified == 'true' && (steps.mode.outputs.source == 'all' || steps.mode.outputs.source == 'ca_calaccess')
+      - name: Upload verified ingest artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cadence-verified-${{ matrix.source }}-${{ github.run_id }}
+          path: /tmp/cadence-${{ matrix.source }}-*.json
+          if-no-files-found: ignore
+          retention-days: 30
+
+  fast-poll:
+    needs: [plan, migrate]
+    if: needs.plan.outputs.run_fast == 'true' && needs.plan.outputs.fast_matrix != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        source: ${{ fromJson(needs.plan.outputs.fast_matrix) }}
+    env:
+      DATABASE_ADMIN_URL: ${{ secrets.DATABASE_ADMIN_URL }}
+      DATABASE_PORTAL_URL: ${{ secrets.DATABASE_PORTAL_URL }}
+      ODP_PORTAL_RO_PASSWORD: ${{ secrets.ODP_PORTAL_RO_PASSWORD }}
+      ODP_DATA_DIR: /tmp/odp-data
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.13"
+      - name: Install Python dependencies
+        run: |
+          uv venv --clear --python 3.13 .venv
+          uv pip install --python .venv/bin/python -e "."
+
+      - name: Fast Tier recent poll (${{ matrix.source }})
         shell: bash
         run: |
           set -euo pipefail
-          EXTRA_ARGS=""
-          if [ -n "${{ steps.mode.outputs.ca_limit }}" ]; then
-            EXTRA_ARGS="--limit-reports ${{ steps.mode.outputs.ca_limit }}"
-          fi
-          .venv/bin/python -m odp.cli ingest --source ca_calaccess --year "${{ steps.mode.outputs.year }}" --backfill-amendments 0 $EXTRA_ARGS | tee /tmp/cadence-ca-verified.json
-          .venv/bin/python -m odp.cli run-detectors --source ca_calaccess --year "${{ steps.mode.outputs.year }}" | tee /tmp/cadence-ca-detectors.json
-          rm -rf /tmp/odp-data/ca_calaccess
+          .venv/bin/python -m odp.cli poll-fast --source "${{ matrix.source }}" --limit 100 | tee "/tmp/cadence-${{ matrix.source }}-fast.json"
 
-      - name: Verified Tier — New York NYSBOE (data.ny.gov)
-        if: steps.mode.outputs.run_verified == 'true' && (steps.mode.outputs.source == 'all' || steps.mode.outputs.source == 'ny_nysboe')
+      - name: Upload fast poll artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cadence-fast-${{ matrix.source }}-${{ github.run_id }}
+          path: /tmp/cadence-${{ matrix.source }}-fast.json
+          if-no-files-found: ignore
+          retention-days: 30
+
+  verify-reconciliation:
+    needs: [plan, migrate, verified-ingest, fast-poll]
+    if: always() && (needs.plan.outputs.run_verified == 'true' || needs.plan.outputs.run_fast == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      DATABASE_ADMIN_URL: ${{ secrets.DATABASE_ADMIN_URL }}
+      DATABASE_PORTAL_URL: ${{ secrets.DATABASE_PORTAL_URL }}
+      ODP_PORTAL_RO_PASSWORD: ${{ secrets.ODP_PORTAL_RO_PASSWORD }}
+    steps:
+      - name: Check upstream job outcomes (allow skipped)
         shell: bash
         run: |
           set -euo pipefail
-          EXTRA_ARGS=""
-          if [ -n "${{ steps.mode.outputs.ny_limit }}" ]; then
-            EXTRA_ARGS="--limit-reports ${{ steps.mode.outputs.ny_limit }}"
-          fi
-          .venv/bin/python -m odp.cli ingest --source ny_nysboe --year "${{ steps.mode.outputs.year }}" --backfill-amendments 0 $EXTRA_ARGS | tee /tmp/cadence-ny-verified.json
-          .venv/bin/python -m odp.cli run-detectors --source ny_nysboe --year "${{ steps.mode.outputs.year }}" | tee /tmp/cadence-ny-detectors.json
-          rm -rf /tmp/odp-data/ny_nysboe
+          for job_res in "${{ needs.plan.result }}" "${{ needs.migrate.result }}" "${{ needs.verified-ingest.result }}" "${{ needs.fast-poll.result }}"; do
+            if [ "$job_res" = "failure" ] || [ "$job_res" = "cancelled" ]; then
+              echo "Upstream job failed or was cancelled: $job_res"
+              exit 1
+            fi
+          done
 
-      - name: Fast Tier — Massachusetts OCPF recent poll
-        if: steps.mode.outputs.run_fast == 'true' && (steps.mode.outputs.source == 'all' || steps.mode.outputs.source == 'ma_ocpf')
-        shell: bash
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.13"
+      - name: Install Python dependencies
         run: |
-          set -euo pipefail
-          .venv/bin/python -m odp.cli poll-fast --source ma_ocpf --limit 100 | tee /tmp/cadence-ma-fast.json
-
-      - name: Fast Tier — Washington PDC recent poll
-        if: steps.mode.outputs.run_fast == 'true' && (steps.mode.outputs.source == 'all' || steps.mode.outputs.source == 'wa_pdc')
-        shell: bash
-        run: |
-          set -euo pipefail
-          .venv/bin/python -m odp.cli poll-fast --source wa_pdc --limit 100 | tee /tmp/cadence-wa-fast.json
-
-      - name: Fast Tier — New York NYSBOE recent poll
-        if: steps.mode.outputs.run_fast == 'true' && (steps.mode.outputs.source == 'all' || steps.mode.outputs.source == 'ny_nysboe')
-        shell: bash
-        run: |
-          set -euo pipefail
-          .venv/bin/python -m odp.cli poll-fast --source ny_nysboe --limit 100 | tee /tmp/cadence-ny-fast.json
+          uv venv --clear --python 3.13 .venv
+          uv pip install --python .venv/bin/python -e "."
 
       - name: Verify reconciliation invariant (our_bug = 0)
         shell: bash
@@ -208,13 +308,11 @@ jobs:
           set -euo pipefail
           .venv/bin/python -m odp.cli verify-reconciliation | tee /tmp/reconciliation-audit.json
 
-      - name: Upload cadence & audit artifact
+      - name: Upload reconciliation audit artifact
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: cadence-audit-${{ github.run_id }}
-          path: |
-            /tmp/cadence-*.json
-            /tmp/reconciliation-audit.json
+          name: reconciliation-audit-${{ github.run_id }}
+          path: /tmp/reconciliation-audit.json
           if-no-files-found: ignore
           retention-days: 30

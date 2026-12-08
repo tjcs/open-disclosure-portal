@@ -7,7 +7,7 @@ import json
 import sys
 from collections.abc import Sequence
 
-from adapters import get_adapter
+from adapters import get_adapter, list_adapters
 from odp.config import get_settings
 from odp.db import admin_transaction, get_admin_connection
 from odp.detectors import run_all_detectors
@@ -25,13 +25,19 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
+    available_sources = ", ".join(list_adapters())
+
     # ingest / ingest-ma
     p_ingest = sub.add_parser(
         "ingest-ma",
         aliases=["ingest"],
-        help="Run Verified Tier bulk ingestion for a jurisdiction adapter (ma_ocpf, tx_tec, wa_pdc, ca_calaccess, ny_nysboe).",
+        help=f"Run Verified Tier bulk ingestion for a jurisdiction adapter ({available_sources}).",
     )
-    p_ingest.add_argument("--source", default="ma_ocpf")
+    p_ingest.add_argument(
+        "--source",
+        default="ma_ocpf",
+        help=f"Jurisdiction source_system key (default: ma_ocpf; available: {available_sources}).",
+    )
     p_ingest.add_argument("--year", type=int, default=2026)
     p_ingest.add_argument("--backfill-amendments", type=int, default=25)
     p_ingest.add_argument("--limit-reports", type=int, default=None)
@@ -40,9 +46,13 @@ def _build_parser() -> argparse.ArgumentParser:
     p_fast = sub.add_parser(
         "poll-ma-fast",
         aliases=["poll-fast"],
-        help="Run Fast Tier recent-filings poll for a jurisdiction adapter (ma_ocpf, tx_tec, wa_pdc, ca_calaccess, ny_nysboe).",
+        help=f"Run Fast Tier recent-filings poll for a jurisdiction adapter ({available_sources}).",
     )
-    p_fast.add_argument("--source", default="ma_ocpf")
+    p_fast.add_argument(
+        "--source",
+        default="ma_ocpf",
+        help=f"Jurisdiction source_system key (default: ma_ocpf; available: {available_sources}).",
+    )
     p_fast.add_argument("--limit", type=int, default=200)
 
     # run-detectors
@@ -50,7 +60,11 @@ def _build_parser() -> argparse.ArgumentParser:
         "run-detectors",
         help="Run missing/late, new committee, and targeted IE detectors.",
     )
-    p_det.add_argument("--source", default="ma_ocpf")
+    p_det.add_argument(
+        "--source",
+        default="ma_ocpf",
+        help=f"Jurisdiction source_system key (default: ma_ocpf; available: {available_sources}).",
+    )
     p_det.add_argument("--year", type=int, default=2026)
     p_det.add_argument(
         "--skip-calendar-sync",

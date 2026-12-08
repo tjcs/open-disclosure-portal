@@ -40,6 +40,8 @@ PERIODIC_COVERING_FAMILIES = (
     "bank_report",
     "semiannual",
     "monthly",
+    "quarterly",
+    "periodic",
     "runoff",
     "final",
 )
@@ -158,6 +160,91 @@ def apply_line_classification_rules(
                 is_subitem = True
                 is_excluded = True
             if line.tx_code in ("I", "J", "K", "N"):
+                is_excluded = True
+
+        # Colorado TRACER schedule accounting rules:
+        # - Loans (LOAN, LOAN_PAYMENT) and superseded amended/reversal pairs (AMENDED_SUPERSEDED)
+        #   are excluded from operating raised_cents / spent_cents (CO inkind stays included in raised_cents)
+        if eff_source == "co_tracer":
+            if line.schedule == "ie_direct":
+                is_subitem = True
+                is_excluded = True
+            if line.tx_code in ("LOAN", "LOAN_PAYMENT", "AMENDED_SUPERSEDED") or line.schedule in (
+                "loans",
+                "loan_payments",
+            ):
+                is_excluded = True
+
+        # Pennsylvania DOS schedule accounting rules:
+        # - Schedule II In-Kind (IIF/IIG -> schedule='inkind') and Debts (PA_DEBT -> schedule='debts')
+        #   are tracked outside cash MONETARY raised_cents / spent_cents
+        if eff_source == "pa_dos":
+            if line.schedule in ("debts", "inkind"):
+                is_excluded = True
+
+        # Illinois ISBE schedule accounting rules:
+        # - D2Part 5A In-Kind (TotalInKind), 10A/10B Debts (TotalDebts), and Investments (TotalInvest)
+        #   sit outside TotalReceipts / TotalExpend (note 3A LoanRcvI IS included in TotalReceipts)
+        if eff_source == "il_isbe":
+            if line.tx_code in ("5A", "10A", "10B", "INV") or line.schedule in (
+                "inkind",
+                "debts",
+                "investments",
+            ):
+                is_excluded = True
+
+        # Georgia PeachFile schedule accounting rules:
+        # - End Recipient subitems (subvendor / TSUBV) & IE candidate splits (ie_direct / TIE_SPLIT)
+        #   are subitems of parent expenditure rows
+        # - Loans, returned contributions/expenditures, in-kind offsets, and investments sit outside operating totals
+        if eff_source == "ga_peachfile":
+            if line.schedule in ("subvendor", "ie_direct"):
+                is_subitem = True
+                is_excluded = True
+            if line.tx_code in (
+                "TLOAN",
+                "TLPAY",
+                "TLFORG",
+                "TRCON",
+                "TREXP",
+                "TINK",
+                "TINKE",
+                "TINVT",
+            ) or line.schedule in ("loans", "inkind", "investments"):
+                is_excluded = True
+
+        # Arkansas SOS schedule accounting rules:
+        # - Loans, debts, returned contributions/expenditures, and nonmoney/in-kind offsets
+        #   are excluded from operating raised_cents / spent_cents
+        if eff_source == "ar_sos":
+            if line.tx_code in (
+                "TLOAN",
+                "TLPAY",
+                "TDEBT",
+                "TDPAY",
+                "TRCON",
+                "TREXP",
+                "TINK",
+                "TINKE",
+            ) or line.schedule in ("loans", "debts", "inkind"):
+                is_excluded = True
+
+        # New Mexico CFIS schedule accounting rules:
+        # - Loans (LOAN / schedule='loans') are tracked in loans_cents outside operating raised_cents
+        #   (CON_INKIND remains included in schedule-derived raised_cents per NM CFIS parser)
+        if eff_source == "nm_cfis":
+            if line.tx_code == "LOAN" or line.schedule == "loans":
+                is_excluded = True
+
+        # Connecticut SEEC eCRIS schedule accounting rules:
+        # - Loans (LOAN), in-kind contributions (INKIND), and expenses paid by candidate (CAND_EXP)
+        #   sit outside operating raised_cents / spent_cents
+        if eff_source == "ct_seec":
+            if line.tx_code in ("LOAN", "INKIND", "CAND_EXP") or line.schedule in (
+                "loans",
+                "inkind",
+                "candidate_expenses",
+            ):
                 is_excluded = True
 
         if is_subitem != line.is_subitem or is_excluded != line.is_excluded_from_cover:
@@ -312,6 +399,7 @@ def _classify_side(
     paper_keyed_only = "paper_keyed_only" in excluded_schedules
     caucus_member_dues = side == "raised" and "caucus_member_dues" in excluded_schedules
     wa_superseded_no_lines = "wa_superseded_lines_omitted_by_socrata" in excluded_schedules
+    superseded_bulk_no_lines = "superseded_lines_omitted_in_bulk_export" in excluded_schedules
     wa_c3_cash_deposits = side == "raised" and "wa_c3_cash_deposits" in excluded_schedules
     wa_credit_expenditures = side == "spent" and "wa_credit_expenditures" in excluded_schedules
     wa_debt_payments = side == "spent" and "wa_debt_payments_omitted_by_socrata" in excluded_schedules
@@ -325,6 +413,7 @@ def _classify_side(
         or paper_keyed_only
         or caucus_member_dues
         or wa_superseded_no_lines
+        or superseded_bulk_no_lines
         or wa_c3_cash_deposits
         or wa_credit_expenditures
         or wa_debt_payments
@@ -351,6 +440,11 @@ def _classify_side(
             excl_reason = (
                 f"{side}: superseded WA PDC report; Socrata omits historical itemized lines "
                 "while preserving official original cover-sheet totals"
+            )
+        elif superseded_bulk_no_lines:
+            excl_reason = (
+                f"{side}: superseded historical report version; agency bulk CSV export omits "
+                "historical lines while preserving version lineage metadata"
             )
         elif wa_c3_cash_deposits:
             excl_reason = (

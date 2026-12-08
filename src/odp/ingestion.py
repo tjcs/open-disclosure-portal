@@ -568,7 +568,8 @@ def _ingest_single_version(
         cur.execute(
             """
             SELECT rv.version_id, rv.logical_report_id, rv.tier, rv.is_verified,
-                   rv.content_hash, rv.reconciliation_status, rv.version_status
+                   rv.content_hash, rv.reconciliation_status, rv.version_status,
+                   rv.previous_agency_filing_id, rv.superseded_at, rv.first_seen_at
             FROM report_versions rv
             WHERE rv.source_system = %s
               AND rv.agency_filing_id = %s
@@ -581,9 +582,27 @@ def _ingest_single_version(
         existing = cur.fetchone()
 
     if existing is not None:
+        # Never allow a Fast Tier (unverified) poll to downgrade or overwrite a Verified Tier record.
+        if (existing["tier"] == "verified" or existing["is_verified"]) and (
+            version.tier == "fast" or not version.is_verified
+        ):
+            return False, existing["version_status"] == "unresolved", 0
+
         existing_version_id = existing["version_id"]
+        upgrading_fast_to_verified = (existing["tier"] == "fast") and (version.tier == "verified")
+        eff_prev_id = version.previous_agency_filing_id or existing["previous_agency_filing_id"]
+        eff_version_status = existing["version_status"]
+        if upgrading_fast_to_verified and existing["version_status"] != "unresolved":
+            if version.version_status != "original":
+                eff_version_status = version.version_status
+            elif eff_prev_id:
+                eff_version_status = "full_replacement"
+
         version_for_recon = version.model_copy(
-            update={"version_status": existing["version_status"]}
+            update={
+                "version_status": eff_version_status,
+                "previous_agency_filing_id": eff_prev_id,
+            }
         )
         recon = reconcile_report(
             version_for_recon,
@@ -594,7 +613,6 @@ def _ingest_single_version(
             is_filing_quarantined=is_filing_q,
         )
         new_hash = compute_content_hash(version_for_recon, allowed_lines)
-        upgrading_fast_to_verified = (existing["tier"] == "fast") and (version.tier == "verified")
         resolving_quarantine = (
             existing["reconciliation_status"] in ("pending_verification", "quarantined")
             and recon.reconciliation_status in ("matched", "classified_gap")
@@ -609,6 +627,10 @@ def _ingest_single_version(
                     SET
                       source_evidence_id = %s,
                       release_id = %s,
+                      previous_agency_filing_id = COALESCE(%s, previous_agency_filing_id),
+                      version_status = %s,
+                      amendment_reason = COALESCE(%s, amendment_reason),
+                      agency_filed_at = COALESCE(%s, agency_filed_at),
                       tier = %s,
                       is_verified = %s,
                       beginning_balance_cents = %s,
@@ -633,6 +655,10 @@ def _ingest_single_version(
                     (
                         evidence_id,
                         release_id,
+                        eff_prev_id,
+                        eff_version_status,
+                        version.amendment_reason,
+                        version.agency_filed_at,
                         version.tier,
                         version.is_verified,
                         version.beginning_balance_cents,
@@ -655,6 +681,32 @@ def _ingest_single_version(
                         existing_version_id,
                     ),
                 )
+                if (
+                    upgrading_fast_to_verified
+                    and eff_prev_id
+                    and not existing["previous_agency_filing_id"]
+                    and eff_version_status != "unresolved"
+                ):
+                    cur.execute(
+                        """
+                        UPDATE report_versions
+                        SET
+                          superseded_at = GREATEST(%s, first_seen_at),
+                          superseded_by_release_id = %s
+                        WHERE source_system = %s
+                          AND agency_filing_id = %s
+                          AND NOT is_rolled_back
+                          AND superseded_at IS NULL
+                          AND version_id <> %s;
+                        """,
+                        (
+                            existing["first_seen_at"],
+                            release_id,
+                            version.source_system,
+                            eff_prev_id,
+                            existing_version_id,
+                        ),
+                    )
                 if not whole_itemized_quarantined:
                     cur.execute(
                         "DELETE FROM reported_lines WHERE version_id = %s;",
@@ -675,7 +727,7 @@ def _ingest_single_version(
                     agency_filing_id=version.agency_filing_id,
                     reason=quarantined_filings[version.agency_filing_id],
                 )
-            return True, existing["version_status"] == "unresolved", 0 if not upgrading_fast_to_verified else 0
+            return True, eff_version_status == "unresolved", 0
 
         return False, existing["version_status"] == "unresolved", 0
 
@@ -1152,6 +1204,14 @@ def ingest_parsed_batches_stream(
                 (version.agency_filing_id, version.agency_amendment_id)
             )
             if existing_row is not None:
+                # Never allow a Fast Tier (unverified) poll to downgrade or overwrite a Verified Tier record.
+                if (existing_row["tier"] == "verified" or existing_row["is_verified"]) and (
+                    version.tier == "fast" or not version.is_verified
+                ):
+                    if existing_row["version_status"] == "unresolved":
+                        unresolved_count += 1
+                    continue
+
                 if (
                     not (existing_row["tier"] == "fast" and version.tier == "verified")
                     and existing_row["reconciliation_status"]
@@ -1201,6 +1261,22 @@ def ingest_parsed_batches_stream(
                     reports_ingested += 1
                     if not whole_itemized_q:
                         lines_ingested += sum(1 for ln in v_lines if ln.schedule not in q_schedules)
+                    if existing_row["tier"] == "fast" and version.tier == "verified":
+                        existing_row["tier"] = version.tier
+                        existing_row["is_verified"] = version.is_verified
+                        eff_prev = version.previous_agency_filing_id or existing_row.get(
+                            "previous_agency_filing_id"
+                        )
+                        if eff_prev and not existing_row.get("previous_agency_filing_id"):
+                            existing_row["previous_agency_filing_id"] = eff_prev
+                            lineage_idx.by_prev_filing_id.setdefault(eff_prev, []).append(
+                                existing_row
+                            )
+                        if existing_row["version_status"] != "unresolved":
+                            if version.version_status != "original":
+                                existing_row["version_status"] = version.version_status
+                            elif eff_prev:
+                                existing_row["version_status"] = "full_replacement"
                 if is_unres:
                     unresolved_count += 1
                 alerts_queued += q_alerts

@@ -15,7 +15,11 @@ import {
   formatVersionStatus,
   safeExternalUrl,
 } from "@/lib/format";
-import { getJurisdiction, normalizeSourceParam } from "@/lib/jurisdictions";
+import {
+  getJurisdiction,
+  normalizeSourceParam,
+  SUPPORTED_SOURCES,
+} from "@/lib/jurisdictions";
 import { StatusBar } from "@/components/StatusBar";
 import { SearchBar } from "@/components/SearchBar";
 import { JurisdictionTabs } from "@/components/JurisdictionTabs";
@@ -134,7 +138,7 @@ export default async function HomePage({
   }
 
   // Balanced multi-state feed: when viewing All States with >1 active jurisdiction,
-  // take an even slice per active state and sort chronologically so all active states appear cleanly.
+  // execute a single CROSS JOIN LATERAL query taking the newest 6 filings per active source.
   let feedRows: ReportRow[] = [];
   if (selectedSource) {
     const feedRes = await query<ReportRow>(
@@ -147,27 +151,25 @@ export default async function HomePage({
     );
     feedRows = feedRes.rows;
   } else if (statuses.length > 1) {
-    const perLimit = Math.max(15, Math.ceil(60 / statuses.length));
-    const perState = await Promise.all(
-      statuses.map((st) =>
-        query<ReportRow>(
-          `SELECT ${FEED_SELECT_COLS}
-           FROM v_current_reports
-           WHERE source_system = $1
-           ORDER BY agency_filed_at DESC NULLS LAST, first_seen_at DESC
-           LIMIT $2`,
-          [st.source_system, perLimit]
-        )
-      )
+    const feedRes = await query<ReportRow>(
+      `WITH active_sources AS (
+         SELECT source_system AS active_source_system
+         FROM v_portal_status
+         ORDER BY source_system
+       )
+       SELECT r.*
+       FROM active_sources s
+       CROSS JOIN LATERAL (
+         SELECT ${FEED_SELECT_COLS}
+         FROM v_current_reports cr
+         WHERE cr.source_system = s.active_source_system
+         ORDER BY cr.agency_filed_at DESC NULLS LAST, cr.first_seen_at DESC
+         LIMIT 6
+       ) r
+       ORDER BY r.agency_filed_at DESC NULLS LAST, r.first_seen_at DESC
+       LIMIT 60`
     );
-    feedRows = perState
-      .flatMap((res) => res.rows)
-      .sort((a, b) => {
-        const ta = a.agency_filed_at ? new Date(a.agency_filed_at).getTime() : 0;
-        const tb = b.agency_filed_at ? new Date(b.agency_filed_at).getTime() : 0;
-        return tb - ta;
-      })
-      .slice(0, 60);
+    feedRows = feedRes.rows;
   } else {
     const feedRes = await query<ReportRow>(
       `SELECT ${FEED_SELECT_COLS}
@@ -179,6 +181,9 @@ export default async function HomePage({
   }
 
   const activeJurisdiction = selectedSource ? getJurisdiction(selectedSource) : null;
+  const supportedStateCodes = SUPPORTED_SOURCES.map(
+    (src) => getJurisdiction(src).stateCode
+  ).join(", ");
 
   return (
     <div>
@@ -487,31 +492,43 @@ export default async function HomePage({
       )}
 
       <section className="card" aria-label="Coverage exclusions">
-        <h2>Coverage Scope &amp; Exclusions (MA OCPF &amp; TX TEC)</h2>
+        <h2>
+          Coverage Scope &amp; Exclusions ({SUPPORTED_SOURCES.length}-State
+          Portal)
+        </h2>
         <p className="small">
-          This multi-state reference portal tracks official electronic filings
-          from <strong>Massachusetts OCPF</strong> and the{" "}
-          <strong>Texas Ethics Commission (TEC)</strong> on one shared
-          bitemporal schema. Key boundaries:
+          This multi-state reference portal tracks official 2026 campaign
+          finance filings across{" "}
+          <strong>
+            {SUPPORTED_SOURCES.length} live state jurisdictions (
+            {supportedStateCodes})
+          </strong>{" "}
+          on one shared bitemporal schema. Key boundaries:
         </p>
         <ul className="small" style={{ marginBottom: 0 }}>
           <li>
-            <strong>Schedule &amp; Notice Separation:</strong> Fast notices (MA
-            deposit/late notices; TX Special Session &amp; Daily Pre-Election
-            telegram notices) are linked via <code>covered_by_report_id</code>{" "}
-            once a periodic report covers their period and are never merged via
-            fuzzy row matching.
+            <strong>Schedule &amp; Notice Separation:</strong> Fast-tier and
+            supplemental notices (e.g., MA deposit/late notices, TX Special
+            Session &amp; Daily Pre-Election notices, WA Form C-3, CA Form 497,
+            IL Schedule A-1/B-1, GA Two-Day Reports, and AR supplemental
+            notices) are linked via <code>covered_by_report_id</code> once a
+            periodic report covers their period and are never merged via fuzzy
+            row matching.
           </li>
           <li>
-            <strong>Amendment Preservation:</strong> Superseded originals are
-            preserved via bitemporal versioning (MA OCPF API backfill; TX TEC{" "}
-            <code>infoOnlyFlag=Y</code> and <code>COR*</code> correction
-            affidavits) so reporters can inspect exact cover-sheet deltas.
+            <strong>Amendment Preservation:</strong> Superseded originals and
+            amended versions are preserved via bitemporal versioning and
+            deterministic lineage chains so reporters can inspect exact
+            cover-sheet deltas and itemized changes.
           </li>
           <li>
             <strong>Privacy Allowlist:</strong> Individual residential street
             addresses are never indexed, displayed, or exported (city, state,
-            and ZIP only).
+            and ZIP only). See{" "}
+            <Link href="/about/disclosure">
+              Disclosure &amp; State-by-State Coverage Exclusions
+            </Link>{" "}
+            for per-agency scope details.
           </li>
         </ul>
       </section>
