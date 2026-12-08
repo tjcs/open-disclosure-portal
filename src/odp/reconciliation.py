@@ -247,6 +247,86 @@ def apply_line_classification_rules(
             ):
                 is_excluded = True
 
+        # Idaho SOS Sunshine schedule accounting rules:
+        # - Multi-candidate IE allocation splits (ie_direct / TIE_SPLIT) are subitems of parent IE rows
+        # - Loans, forgiven loans, loan payments, debts, debt payments, returned transactions, and in-kind
+        #   offsets sit outside cash operating raised_cents / spent_cents
+        if eff_source == "id_sos":
+            if line.schedule == "ie_direct":
+                is_subitem = True
+                is_excluded = True
+            if line.tx_code in (
+                "TLOAN",
+                "TLFORG",
+                "TLPAY",
+                "TDEBT",
+                "TDPAY",
+                "TRCON",
+                "TREXP",
+                "TINK",
+                "TINKE",
+            ) or line.schedule in ("loans", "debts", "inkind"):
+                is_excluded = True
+
+        # Indiana Election Division schedule accounting rules:
+        # - Loans, loan payments, debts, debt payments, returned contributions, and in-kind contributions/
+        #   expenditures sit outside cash operating raised_cents / spent_cents
+        if eff_source == "in_ied":
+            if line.tx_code in (
+                "LOAN",
+                "LOAN_PAYMENT",
+                "DEBT_OWED",
+                "DEBT_RECEIVABLE",
+                "DEBT_PAYMENT",
+                "RETURNED_CONTRIB",
+                "CONTRIB_INKIND",
+                "EXPEND_INKIND",
+            ) or line.schedule in ("loans", "debts", "inkind"):
+                is_excluded = True
+
+        # Oregon SOS ORESTAR schedule accounting rules:
+        # - Agent subvendor rows (SUBVENDOR / schedule='subvendor') are subitems of parent agent payments
+        # - Loans, debts/AP, balance adjustments, and superseded/deleted revisions (AMENDED_SUPERSEDED)
+        #   sit outside operating raised_cents / spent_cents (in-kind stays included in raised_cents)
+        if eff_source == "or_orestar":
+            if line.tx_code == "SUBVENDOR" or line.schedule == "subvendor":
+                is_subitem = True
+                is_excluded = True
+            if line.tx_code in (
+                "LOAN",
+                "LOAN_PAYMENT",
+                "DEBT_AP",
+                "DEBT_RESCINDED",
+                "EXPEND_IE_AP",
+                "BALANCE_ADJ",
+                "AMENDED_SUPERSEDED",
+            ) or line.schedule in ("loans", "loan_payments", "debts", "adjustments"):
+                is_excluded = True
+
+        # Hawaii CSC schedule accounting rules:
+        # - Loans (LOAN) and loan repayments (LOAN_PAYMENT) sit outside operating raised_cents / spent_cents
+        # - Standalone noncandidate IE rows (schedule='ie_direct' from riiu-7d4b) remain included in spent_cents
+        if eff_source == "hi_csc":
+            if line.tx_code in ("LOAN", "LOAN_PAYMENT") or line.schedule in (
+                "loans",
+                "loan_payments",
+            ):
+                is_excluded = True
+
+        # North Dakota SOS CFRS schedule accounting rules:
+        # - Deleted amendment transactions (transactionStatus='D' -> tx_code='ND_DELETED',
+        #   schedule='deleted') are preserved for auditability outside active operating totals
+        if eff_source == "nd_sos":
+            if line.tx_code == "ND_DELETED" or line.schedule == "deleted":
+                is_excluded = True
+
+        # South Carolina Ethics (`sc_ethics`) schedule accounting rules:
+        # - Commercial/personal loans, loan payments, and repaid/forgiven loan rows (`schedule='loans'`)
+        #   are tracked in loans_cents / debts_cents outside operating raised_cents / spent_cents
+        if eff_source == "sc_ethics":
+            if line.tx_code in ("LOAN_COMM", "LOAN_PERS", "LOAN_PAY", "LOAN_REPAID") or line.schedule == "loans":
+                is_excluded = True
+
         if is_subitem != line.is_subitem or is_excluded != line.is_excluded_from_cover:
             normalized.append(
                 line.model_copy(

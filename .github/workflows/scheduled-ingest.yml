@@ -1,10 +1,10 @@
-name: Scheduled Multi-State Ingestion (12 States)
+name: Scheduled Multi-State Ingestion (18 States)
 
 on:
   schedule:
-    # Nightly Verified Tier at 12:15 UTC + Fast Tier poll across all 12 jurisdictions
+    # Nightly Verified Tier at 12:15 UTC + Fast Tier poll across all 18 jurisdictions
     - cron: "15 12 * * *"
-    # Fast Tier recent-filings poll every 30 minutes (MA OCPF, WA PDC, NY NYSBOE, GA PeachFile, AR SOS)
+    # Fast Tier recent-filings poll every 30 minutes (MA, WA, NY, GA, AR, ID, ND, SC, OR, HI)
     - cron: "*/30 * * * *"
   workflow_dispatch:
     inputs:
@@ -36,6 +36,12 @@ on:
           - ar_sos
           - nm_cfis
           - ct_seec
+          - id_sos
+          - in_ied
+          - or_orestar
+          - hi_csc
+          - nd_sos
+          - sc_ethics
       cycle_year:
         description: "Cycle year to ingest"
         required: false
@@ -84,6 +90,12 @@ jobs:
               "ar_sos",
               "nm_cfis",
               "ct_seec",
+              "id_sos",
+              "in_ied",
+              "or_orestar",
+              "hi_csc",
+              "nd_sos",
+              "sc_ethics",
           ]
           ALL_FAST = [
               "ma_ocpf",
@@ -91,6 +103,11 @@ jobs:
               "ny_nysboe",
               "ga_peachfile",
               "ar_sos",
+              "id_sos",
+              "nd_sos",
+              "sc_ethics",
+              "or_orestar",
+              "hi_csc",
           ]
 
           event_name = os.environ.get("EVENT_NAME", "")
@@ -182,14 +199,23 @@ jobs:
           restore-keys: |
             wa-userdata-cache-${{ needs.plan.outputs.year }}-
 
-      - name: Restore GA/AR Ethics Portal disk cache
-        if: matrix.source == 'ga_peachfile' || matrix.source == 'ar_sos'
+      - name: Restore API Portal disk cache (GA/AR/ID/SC/ND)
+        if: matrix.source == 'ga_peachfile' || matrix.source == 'ar_sos' || matrix.source == 'id_sos' || matrix.source == 'sc_ethics' || matrix.source == 'nd_sos'
         uses: actions/cache@v4
         with:
           path: /tmp/odp-data/${{ matrix.source }}/*/cache
-          key: ethics-cache-${{ matrix.source }}-${{ needs.plan.outputs.year }}-${{ github.run_id }}
+          key: api-cache-${{ matrix.source }}-${{ needs.plan.outputs.year }}-${{ github.run_id }}
           restore-keys: |
-            ethics-cache-${{ matrix.source }}-${{ needs.plan.outputs.year }}-
+            api-cache-${{ matrix.source }}-${{ needs.plan.outputs.year }}-
+
+      - name: Restore OR ORESTAR adaptive XLSX chunks cache
+        if: matrix.source == 'or_orestar'
+        uses: actions/cache@v4
+        with:
+          path: /tmp/odp-data/or_orestar/*/chunks
+          key: or-orestar-chunks-${{ needs.plan.outputs.year }}-${{ github.run_id }}
+          restore-keys: |
+            or-orestar-chunks-${{ needs.plan.outputs.year }}-
 
       - name: Verified Tier ingest & detectors (${{ matrix.source }})
         shell: bash
@@ -217,8 +243,12 @@ jobs:
         run: |
           if [ "${{ matrix.source }}" = "wa_pdc" ]; then
             rm -rf /tmp/odp-data/wa_pdc/*/wa_pdc_*_snapshot
-          elif [ "${{ matrix.source }}" = "ga_peachfile" ] || [ "${{ matrix.source }}" = "ar_sos" ]; then
+          elif [ "${{ matrix.source }}" = "ga_peachfile" ] || [ "${{ matrix.source }}" = "ar_sos" ] || [ "${{ matrix.source }}" = "id_sos" ] || [ "${{ matrix.source }}" = "sc_ethics" ]; then
             rm -rf "/tmp/odp-data/${{ matrix.source }}"/*/raw
+          elif [ "${{ matrix.source }}" = "nd_sos" ]; then
+            rm -f /tmp/odp-data/nd_sos/*/*.json /tmp/odp-data/nd_sos/*/*.csv
+          elif [ "${{ matrix.source }}" = "or_orestar" ]; then
+            rm -rf /tmp/odp-data/or_orestar/*/ie_chunks /tmp/odp-data/or_orestar/*/fast_recent
           else
             rm -rf "/tmp/odp-data/${{ matrix.source }}"
           fi

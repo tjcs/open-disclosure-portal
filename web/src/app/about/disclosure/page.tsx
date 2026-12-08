@@ -85,9 +85,11 @@ export default async function DisclosureAboutPage() {
             deposit/late notices; TX Special Session and Daily Pre-Election
             telegram notices; WA Form C-3 bank deposit notices; CA Form 497
             24-hour contribution notices; IL Schedule A-1/B-1 notices; GA
-            Two-Day Reports; AR and CT supplemental notices) are linked to
-            covering periodic filings via <code>covered_by_report_id</code> and
-            are never merged into periodic totals using fuzzy row matching.
+            Two-Day Reports; AR and CT supplemental notices; ID 48-hour Timed
+            Contribution / First $500 / IE notices; ND 48-hour Form 204 notices)
+            are linked to covering periodic filings via{" "}
+            <code>covered_by_report_id</code> and are never merged into periodic
+            totals using fuzzy row matching.
           </li>
           <li>
             <strong>Unresolved Amendment Lineage:</strong> When conflicting or
@@ -237,6 +239,102 @@ export default async function DisclosureAboutPage() {
             excluded.
           </li>
           <li>
+            <strong>Idaho Secretary of State (Sunshine) Coverage Exclusions:</strong>{" "}
+            Bulk <code>TCON</code>/<code>TEXP</code> exports publish
+            transaction-level data without a separate cover-sheet summary;
+            operating raised/spent totals are schedule-derived (excluding loans,
+            forgiven loans, debts, debt/loan payments, returned transactions, and
+            in-kind offsets, with <code>cash_on_hand</code> omitted).
+            Multi-candidate Independent Expenditure allocation rows (
+            <code>Amount Applied</code>) are modeled as <code>ie_direct</code>{" "}
+            subitems (<code>TIE_SPLIT</code>) under parent IE rows (
+            <code>ie_misc</code>/<code>TIE</code>) so spending is never
+            double-counted. Amended filings with <code>hasChild=True</code>{" "}
+            retain prior version nodes marked{" "}
+            <code>superseded_lines_omitted_in_bulk_export</code>. Federal FEC
+            committees are excluded.
+          </li>
+          <li>
+            <strong>Indiana Election Division (IED) Coverage Exclusions:</strong>{" "}
+            Bulk <code>ContributionData</code> and <code>ExpenditureData</code>{" "}
+            ZIP exports cover statewide, legislative, judicial, regular party,
+            legislative caucus, and statewide PAC filers without a separate
+            cover-sheet table or report ID (county/municipal candidates file with
+            county election boards; federal committees file with the FEC).
+            Transactions are grouped into quarterly ledgers (
+            <code>FileNumber</code>, year, Q1&ndash;Q4) where ledger-offset{" "}
+            <code>Amended=&apos;1&apos;</code> negative reversals net cleanly
+            within each period; loans, debts, debt/loan payments, returned
+            contributions, and in-kind transactions are tracked separately outside
+            cash operating totals, and <code>cash_on_hand</code> is omitted.
+          </li>
+          <li>
+            <strong>Oregon SOS (ORESTAR) Coverage Exclusions:</strong> Tracks
+            2026 continuous electronic transactions (ORS 260.057) from{" "}
+            <code>secure.sos.state.or.us/orestar</code> via adaptive binary
+            date-range <code>XcelCNESearch</code> exports deduplicated by{" "}
+            <code>Tran Id</code> and grouped by <code>(Filer Id, Filed Date)</code>.
+            Superseded revisions sharing an <code>Original Id</code> and
+            deleted/expired transactions are excluded as{" "}
+            <code>AMENDED_SUPERSEDED</code>; loans, accounts payable, agent
+            subvendor rows, and balance adjustments sit outside operating totals;{" "}
+            <code>cash_on_hand</code> is omitted rather than estimated.
+            Independent expenditures are attributed via ORESTAR&apos;s official{" "}
+            <code>cneSearchIndependentInd=I</code> index. Filers under the $3,500
+            Certificate of Limited Activity exemption (ORS 260.112) and federal
+            FEC committees are excluded.
+          </li>
+          <li>
+            <strong>Hawaii Campaign Spending Commission (CSC) Coverage Exclusions:</strong>{" "}
+            Tracks 2026 state and county candidate and noncandidate committee
+            disclosures from official Socrata Open Data (
+            <code>hicscdata.hawaii.gov</code> datasets <code>jexd-xbcg</code>,{" "}
+            <code>3maa-4fgr</code>, <code>rajm-32md</code>, <code>riiu-7d4b</code>,{" "}
+            <code>yf4f-x3r4</code>, <code>ue3d-efjr</code>) grouped by{" "}
+            <code>(reg_no, election_period)</code>. Candidate loans and loan
+            repayments are tracked separately from operating totals,{" "}
+            <code>cash_on_hand</code> is omitted, and noncandidate independent
+            expenditures (<code>independent_expenditure=&apos;Y&apos;</code>)
+            carry explicit Support/Oppose attribution. $1,000 affidavit-exempt
+            candidates (HRS &sect; 11-339) and federal FEC committees are
+            excluded.
+          </li>
+          <li>
+            <strong>North Dakota SOS CFRS Coverage Exclusions:</strong> Public
+            CFRS APIs (<code>cfrs.sos.nd.gov/api/Public-Service</code>) and
+            nightly S3 CSV exports publish itemized, lump-sum (&le; $200 / &le;
+            $100), in-kind, reimbursement, and year-end categorical transactions
+            without a structured cash-balance table; legislative, judicial,
+            multi-candidate, and district committees are exempt from balance
+            reporting under N.D.C.C. ch. 16.1-08.1, so{" "}
+            <code>beginning_balance</code> and <code>cash_on_hand</code> are
+            omitted. Campaign Financial Statements use cumulative YTD periods (ND
+            CFRS re-attaches YTD transactions to the newest statement&apos;s
+            barcode so each transaction is counted once), deleted amendment rows
+            (<code>transactionStatus=&apos;D&apos;</code>) are excluded from
+            operating totals and <code>v_targeted_ies</code>, 48-hour Form 204
+            notices link via <code>covered_by_report_id</code>, and superseded
+            historical versions recovered via{" "}
+            <code>getOrgFiledReportAmendHistory</code> preserve amendment lineage.
+            Federal FEC committees and local filers outside ND SOS CFRS are
+            excluded.
+          </li>
+          <li>
+            <strong>South Carolina State Ethics Commission Coverage Exclusions:</strong>{" "}
+            Tracks 2026 state and local electronic Candidate Campaign Disclosure
+            Reports published via the SC Ethics API (
+            <code>ethicsfiling.sc.gov</code>) with full authoritative cover-sheet
+            reconciliation and chronological amendment version histories (excluding
+            unsubmitted in-progress draft amendments with blank{" "}
+            <code>submittedDate</code>). Commercial and personal loans/repayments
+            are tracked separately from operating raised and spent totals in{" "}
+            <code>loans_cents</code> and <code>debts_cents</code>. Non-candidate
+            committees (PACs, political parties, ballot measure committees, and
+            independent expenditure committees) file on the separate legacy portal (
+            <code>apps.sc.gov/PublicReporting/IndividualCommittee/Committee.aspx</code>
+            ) and federal FEC committees are excluded.
+          </li>
+          <li>
             <strong>Virginia SBE (Access-Gated / Currently Paused):</strong>{" "}
             Virginia Department of Elections CSV endpoints (
             <code>apps.elections.virginia.gov</code>) are currently excluded
@@ -244,6 +342,15 @@ export default async function DisclosureAboutPage() {
             <code>HTTP 403 Access Denied</code> to polite, unauthenticated
             automated clients. Per portal policy, we never circumvent WAFs or
             access gates.
+          </li>
+          <li>
+            <strong>West Virginia SOS (TLS Chain Misconfiguration / Currently Paused):</strong>{" "}
+            West Virginia Secretary of State CFRS (<code>cfrs.wvsos.gov</code>)
+            is currently paused because the upstream server omits its issuing
+            Entrust intermediate CA certificate (failing strict TLS verification
+            with <code>unable to get local issuer certificate</code>). Per
+            security policy, we never disable TLS verification; Hawaii (
+            <code>hi_csc</code>) is ingested in its place.
           </li>
         </ul>
         <p className="small" style={{ marginBottom: 0 }}>

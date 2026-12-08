@@ -38,6 +38,12 @@ _BUILTIN_MODULE_MAP: dict[str, tuple[str, str]] = {
     "ar_sos": ("adapters.ar_sos", "ArSosAdapter"),
     "nm_cfis": ("adapters.nm_cfis", "NmCfisAdapter"),
     "ct_seec": ("adapters.ct_seec", "CtSeecAdapter"),
+    "id_sos": ("adapters.id_sos", "IdSosAdapter"),
+    "in_ied": ("adapters.in_ied", "InIedAdapter"),
+    "or_orestar": ("adapters.or_orestar", "OrOrestarAdapter"),
+    "hi_csc": ("adapters.hi_csc", "HiCscAdapter"),
+    "nd_sos": ("adapters.nd_sos", "NdSosAdapter"),
+    "sc_ethics": ("adapters.sc_ethics", "ScEthicsAdapter"),
 }
 
 
