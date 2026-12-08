@@ -53,7 +53,7 @@ test.describe("Open Disclosure Portal — Strictly Headless E2E & WCAG 2.1 AA", 
     expect(Array.isArray(body.statuses)).toBe(true);
   });
 
-  test("home page renders StatusBar aggregate drawer, 18 jurisdiction chips, search, coverage exclusions, and live feed", async ({
+  test("home page renders StatusBar aggregate drawer, 25 jurisdiction chips, search, coverage exclusions, and live feed", async ({
     page,
   }) => {
     const res = await page.goto("/");
@@ -65,7 +65,7 @@ test.describe("Open Disclosure Portal — Strictly Headless E2E & WCAG 2.1 AA", 
     await expect(page.getByText(/as reported by the filer/i).first()).toBeVisible();
     await expect(page.getByRole("heading", { name: /Live Filings Feed/i })).toBeVisible();
 
-    // Verify JurisdictionTabs renders All (18) + all 18 state chips
+    // Verify JurisdictionTabs renders All (25) + all 25 state chips
     const nav = page.locator('nav[aria-label="Jurisdiction filter"]');
     await expect(
       nav.getByRole("link", { name: new RegExp(`All ${SUPPORTED_SOURCES.length} states`, "i") })
@@ -180,6 +180,14 @@ test.describe("Open Disclosure Portal — Strictly Headless E2E & WCAG 2.1 AA", 
             'a[href*="hicscdata.hawaii.gov"]',
             'a[href*="cfrs.sos.nd.gov"]',
             'a[href*="ethicsfiling.sc.gov"]',
+            'a[href*="guardian.ok.gov"]',
+            'a[href*="nadc-e.nebraska.gov"]',
+            'a[href*="campaignfinance.wi.gov"]',
+            'a[href*="iecdb.iowa.gov"]',
+            'a[href*="data.iowa.gov"]',
+            'a[href*="fcpa.alabamavotes.gov"]',
+            'a[href*="ethics.la.gov"]',
+            'a[href*="secure.kentucky.gov"]',
           ].join(", ")
         )
         .first()
@@ -287,11 +295,11 @@ test.describe("Open Disclosure Portal — Strictly Headless E2E & WCAG 2.1 AA", 
     }
   });
 
-  test("multi-state jurisdiction filter tabs work across all 18 supported states", async ({
+  test("multi-state jurisdiction filter tabs work across all 25 supported states", async ({
     page,
     request,
   }) => {
-    expect(SUPPORTED_SOURCES.length).toBe(18);
+    expect(SUPPORTED_SOURCES.length).toBe(25);
     for (const src of SUPPORTED_SOURCES) {
       await page.setViewportSize({ width: 1280, height: 800 });
       const res = await page.goto(`/?source=${src}`);

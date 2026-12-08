@@ -327,6 +327,131 @@ def apply_line_classification_rules(
             if line.tx_code in ("LOAN_COMM", "LOAN_PERS", "LOAN_PAY", "LOAN_REPAID") or line.schedule == "loans":
                 is_excluded = True
 
+        # Oklahoma Ethics Commission The Guardian (`ok_guardian`) schedule accounting rules:
+        # - Loans, loan forgiveness/offset pairs, loan payments, in-kind contributions/expenditures,
+        #   and non-cash asset transfers sit outside cash operating raised_cents / spent_cents
+        if eff_source == "ok_guardian":
+            if line.tx_code in (
+                "LOAN",
+                "LOAN_FORGIVEN",
+                "LOAN_FORGIVEN_OFFSET",
+                "LOAN_PAYMENT",
+                "CONTRIB_INKIND",
+                "EXPEND_INKIND",
+                "ASSET_TRANSFER_IN",
+                "ASSET_TRANSFER_OUT",
+            ) or line.schedule in ("loans", "inkind"):
+                is_excluded = True
+
+        # Nebraska NADC (`ne_nadc`) schedule accounting rules:
+        # - Third Party Expenditure subvendor rows (SUBVENDOR) and Ind. Expend. Contributor Source
+        #   funding rows (IE_SOURCE) are subitems of parent expenditures
+        # - Loans, loan/debt payments & forgiveness, pledges, in-kind contributions/expenditures,
+        #   investments, and cash adjustments sit outside cash operating raised_cents / spent_cents
+        if eff_source == "ne_nadc":
+            if line.tx_code in ("SUBVENDOR", "IE_SOURCE") or line.schedule in (
+                "subvendor",
+                "ie_funding",
+            ):
+                is_subitem = True
+                is_excluded = True
+            if line.tx_code in (
+                "LOAN",
+                "LOAN_FORGIVEN",
+                "LOAN_REPAYMENT_RCVD",
+                "LOAN_PAYMENT",
+                "LOAN_MADE",
+                "DEBT_FORGIVEN",
+                "DEBT_PAYMENT",
+                "PLEDGE",
+                "PLEDGE_MADE",
+                "PLEDGE_FORGIVEN",
+                "CONTRIB_INKIND",
+                "EXPEND_INKIND",
+                "CASH_ADJ_IN",
+                "CASH_ADJ_OUT",
+                "INVESTMENT_IN",
+                "INVESTMENT_OUT",
+            ) or line.schedule in (
+                "loans",
+                "debts",
+                "pledges",
+                "inkind",
+                "adjustments",
+                "investments",
+            ):
+                is_excluded = True
+
+        # Wisconsin Ethics Commission (`wi_ethics`) schedule accounting rules:
+        # - Loans, loan payments, incurred obligations/debt payments, in-kind offsets, returned contributions,
+        #   and unpaid incurred independent expenditures (WI_IE_INCURRED) sit outside cash operating totals
+        # - Paid Independent Expenditures (WI_IE / schedule='ie_direct') reconcile directly to spent_cents
+        if eff_source == "wi_ethics":
+            if line.tx_code in (
+                "WI_CON_INKIND",
+                "WI_EXP_INKIND",
+                "WI_LOAN",
+                "WI_LOAN_FORGIVEN",
+                "WI_LOAN_PAY",
+                "WI_DEBT",
+                "WI_DEBT_PAID",
+                "WI_IE_INCURRED",
+                "WI_IE_INCURRED_PAID",
+                "WI_RETURNED_CON",
+                "WI_RETURNED_EXP",
+            ) or line.schedule in ("loans", "loan_payments", "debts", "inkind", "adjustments"):
+                is_excluded = True
+
+        # Iowa IECDB (`ia_iecdb`) schedule accounting rules:
+        # - Schedule F loans received (LOANREC), loan repayments (LOANREP), and Schedule E in-kind
+        #   contributions (INK) sit outside cash operating raised_cents / spent_cents
+        # - Standalone Independent Expenditure rows (schedule='ie_direct' from dataset 966) reconcile directly to IE spent_cents
+        if eff_source == "ia_iecdb":
+            if line.tx_code in ("LOANREC", "LOANREP", "INK") or line.schedule in (
+                "loans",
+                "loan_payments",
+                "inkind",
+            ):
+                is_excluded = True
+
+        # Alabama FCPA (`al_fcpa`) schedule accounting rules:
+        # - In-kind contributions, loans, loan repayments, returned contributions/receipts, and
+        #   refunds sit outside operating cash raised_cents / spent_cents
+        if eff_source == "al_fcpa":
+            if line.tx_code in (
+                "INKIND_ITEM",
+                "INKIND_NONITEM",
+                "LOAN",
+                "LOAN_REPAYMENT",
+                "RETURNED_CONTRIB",
+                "RETURNED_RECEIPT",
+                "REFUND_RECEIPT",
+                "REFUND_EXPEND",
+            ) or line.schedule in ("inkind", "loans", "loan_payments", "returned", "refunds"):
+                is_excluded = True
+
+        # Louisiana Board of Ethics (`la_ethics`) schedule accounting rules:
+        # - Loans (`LOAN` / `schedule='loans'`) and in-kind contributions (`CONTRIB_INKIND` / `schedule='inkind'`)
+        #   are tracked in loans_cents / inkind_cents outside operating cash raised_cents / spent_cents
+        if eff_source == "la_ethics":
+            if line.tx_code in ("LOAN", "CONTRIB_INKIND") or line.schedule in ("loans", "inkind"):
+                is_excluded = True
+
+        # Kentucky KREF (`ky_kref`) schedule accounting rules:
+        # - Loans, debt assumptions, in-kind offsets, and periodic `Export` IE rows duplicated in
+        #   `ExportIndependentExpenditures` (`EXPEND_IE_DUP`) sit outside cash operating totals
+        if eff_source == "ky_kref":
+            if line.tx_code in (
+                "LOAN",
+                "LOAN_OFFSET",
+                "LOAN_REPAYMENT",
+                "DEBT_ASSUMPTION",
+                "CONTRIB_INKIND",
+                "EXPEND_INKIND",
+                "EXPEND_IE_DUP",
+            ) or line.schedule in ("loans", "debts", "inkind"):
+                is_excluded = True
+
         if is_subitem != line.is_subitem or is_excluded != line.is_excluded_from_cover:
             normalized.append(
                 line.model_copy(

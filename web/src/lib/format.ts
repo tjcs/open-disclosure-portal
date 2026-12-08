@@ -121,6 +121,8 @@ export function formatReportFamily(family: string | null | undefined): string {
       return "Dissolution Report";
     case "subvendor":
       return "Subvendor Report";
+    case "segregated_fund":
+      return "Segregated Fund Report";
     default:
       return family ? family.replace(/_/g, " ") : "Filing";
   }

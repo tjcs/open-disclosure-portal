@@ -1,10 +1,10 @@
-name: Scheduled Multi-State Ingestion (18 States)
+name: Scheduled Multi-State Ingestion (25 States)
 
 on:
   schedule:
-    # Nightly Verified Tier at 12:15 UTC + Fast Tier poll across all 18 jurisdictions
+    # Nightly Verified Tier at 12:15 UTC + Fast Tier poll across all 25 jurisdictions
     - cron: "15 12 * * *"
-    # Fast Tier recent-filings poll every 30 minutes (MA, WA, NY, GA, AR, ID, ND, SC, OR, HI)
+    # Fast Tier recent-filings poll every 30 minutes (MA, WA, NY, GA, AR, ID, ND, SC, OR, HI, WI, KY)
     - cron: "*/30 * * * *"
   workflow_dispatch:
     inputs:
@@ -42,6 +42,13 @@ on:
           - hi_csc
           - nd_sos
           - sc_ethics
+          - ok_guardian
+          - ne_nadc
+          - wi_ethics
+          - ia_iecdb
+          - al_fcpa
+          - la_ethics
+          - ky_kref
       cycle_year:
         description: "Cycle year to ingest"
         required: false
@@ -96,6 +103,13 @@ jobs:
               "hi_csc",
               "nd_sos",
               "sc_ethics",
+              "ok_guardian",
+              "ne_nadc",
+              "wi_ethics",
+              "ia_iecdb",
+              "al_fcpa",
+              "la_ethics",
+              "ky_kref",
           ]
           ALL_FAST = [
               "ma_ocpf",
@@ -108,6 +122,8 @@ jobs:
               "sc_ethics",
               "or_orestar",
               "hi_csc",
+              "wi_ethics",
+              "ky_kref",
           ]
 
           event_name = os.environ.get("EVENT_NAME", "")
@@ -217,6 +233,15 @@ jobs:
           restore-keys: |
             or-orestar-chunks-${{ needs.plan.outputs.year }}-
 
+      - name: Restore WI Ethics historical transaction chunks cache
+        if: matrix.source == 'wi_ethics'
+        uses: actions/cache@v4
+        with:
+          path: /tmp/odp-data/wi_ethics/*/chunks
+          key: wi-ethics-chunks-${{ needs.plan.outputs.year }}-${{ github.run_id }}
+          restore-keys: |
+            wi-ethics-chunks-${{ needs.plan.outputs.year }}-
+
       - name: Verified Tier ingest & detectors (${{ matrix.source }})
         shell: bash
         run: |
@@ -249,6 +274,8 @@ jobs:
             rm -f /tmp/odp-data/nd_sos/*/*.json /tmp/odp-data/nd_sos/*/*.csv
           elif [ "${{ matrix.source }}" = "or_orestar" ]; then
             rm -rf /tmp/odp-data/or_orestar/*/ie_chunks /tmp/odp-data/or_orestar/*/fast_recent
+          elif [ "${{ matrix.source }}" = "wi_ethics" ]; then
+            rm -rf /tmp/odp-data/wi_ethics/*/raw
           else
             rm -rf "/tmp/odp-data/${{ matrix.source }}"
           fi

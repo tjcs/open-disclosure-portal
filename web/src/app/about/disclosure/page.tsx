@@ -86,7 +86,9 @@ export default async function DisclosureAboutPage() {
             telegram notices; WA Form C-3 bank deposit notices; CA Form 497
             24-hour contribution notices; IL Schedule A-1/B-1 notices; GA
             Two-Day Reports; AR and CT supplemental notices; ID 48-hour Timed
-            Contribution / First $500 / IE notices; ND 48-hour Form 204 notices)
+            Contribution / First $500 / IE notices; ND 48-hour Form 204 notices;
+            WI 72-hour notices; IA Form Ind-Exp notices; LA 48-hour special
+            notices F103/F203/F301/F306/F104)
             are linked to covering periodic filings via{" "}
             <code>covered_by_report_id</code> and are never merged into periodic
             totals using fuzzy row matching.
@@ -335,6 +337,149 @@ export default async function DisclosureAboutPage() {
             ) and federal FEC committees are excluded.
           </li>
           <li>
+            <strong>Oklahoma Ethics Commission (The Guardian) Coverage Exclusions:</strong>{" "}
+            Bulk <code>ContributionLoanExtract</code> and{" "}
+            <code>ExpenditureExtract</code> CSV ZIP exports publish
+            transaction-level ledgers grouped by <code>(Org ID, Filed Date)</code>{" "}
+            without a separate cover-sheet summary table; operating{" "}
+            <code>raised_cents</code> and <code>spent_cents</code> are
+            deterministically derived from cash transactions (with ledger-offset
+            amendment rows netting cleanly across filing dates; loans, loan
+            forgiveness/payments, in-kind contributions/expenditures, and
+            non-cash asset transfers tracked outside cash totals, and{" "}
+            <code>cash_on_hand</code> omitted). Unregistered outside spenders
+            filing Independent Expenditure, Electioneering Communication, or
+            State Question Communication reports with blank <code>Org ID</code>{" "}
+            receive deterministic <code>ext:&lt;hash&gt;</code> filer IDs and
+            surface in <code>v_targeted_ies</code>. County/municipal filers
+            outside The Guardian, separate <code>LobbyistExpenditures</code>{" "}
+            extracts, and federal FEC committees are excluded.
+          </li>
+          <li>
+            <strong>Nebraska Accountability and Disclosure Commission (NADC) Coverage Exclusions:</strong>{" "}
+            Bulk <code>ContributionLoanExtract</code> and{" "}
+            <code>ExpenditureExtract</code> CSV ZIP exports publish
+            transaction-level ledgers grouped by <code>(Org ID, Filed Date)</code>{" "}
+            without a separate cover-sheet summary table; operating{" "}
+            <code>raised_cents</code> and <code>spent_cents</code> are
+            deterministically derived from cash transactions (with ledger-offset
+            amendment rows netting cleanly across filing dates, and{" "}
+            <code>cash_on_hand</code> omitted).{" "}
+            <code>Third Party Expenditure</code> subvendor rows (
+            <code>SUBVENDOR</code>) and{" "}
+            <code>Ind. Expend. Contributor Source over $250</code> rows (
+            <code>IE_SOURCE</code>) are marked as subitems to prevent double
+            counting; loans, loan/debt payments, pledges, in-kind transactions,
+            investments, and cash adjustments sit outside cash operating totals.
+            Expenditures with explicit <code>Support Or Oppose</code> and{" "}
+            <code>Candidate Name or Ballot Issue</code> attribution surface in{" "}
+            <code>v_targeted_ies</code>. Sub-$5,000 exempt local committees
+            (Neb. Rev. Stat. &sect; 49-1445) and federal FEC committees are
+            excluded.
+          </li>
+          <li>
+            <strong>Wisconsin Ethics Commission (CFIS) Coverage Exclusions:</strong>{" "}
+            Tracks 2026 state, legislative, judicial, party, PAC, conduit,
+            referendum, and independent expenditure / express advocacy filings
+            published via <code>campaignfinance.wi.gov</code> bulk CSV exports (
+            <code>committees</code>, <code>reports</code>, and adaptive
+            &lt;100k-row date-chunked <code>transactions</code>, strictly
+            honoring <code>robots.txt</code> <code>Crawl-delay: 10</code> and{" "}
+            <code>Disallow: /browse-data/report/</code>). Operating totals are
+            schedule-derived per Report ID with loans, incurred obligations,
+            in-kind offsets, and returned contributions separated and{" "}
+            <code>cash_on_hand</code> omitted; party segregated funds (Wis.
+            Stat. &sect; 11.1104(6)) are tracked under{" "}
+            <code>segregated_fund</code> and 72-hour notices link via{" "}
+            <code>covered_by_report_id</code>. Local municipal/county filers,
+            exempt small committees (Wis. Stat. &sect; 11.0104), and federal FEC
+            committees are excluded.{" "}
+            <em>
+              Statutory Non-Commercial Use Notice (Wis. Stat. &sect;
+              11.1304(12)): no information copied from Wisconsin campaign
+              finance reports and statements may be sold or utilized by any
+              person for any commercial purpose or for the purpose of soliciting
+              contributions.
+            </em>
+          </li>
+          <li>
+            <strong>Iowa Ethics and Campaign Disclosure Board (IECDB) Coverage Exclusions:</strong>{" "}
+            Tracks 2026 state, county, municipal, school-board, ballot-issue,
+            party, and Iowa PAC transactions published weekly via Iowa Data Hub
+            (<code>data.iowa.gov</code> datasets <code>917</code>,{" "}
+            <code>918</code>, and <code>966</code>) grouped into deterministic
+            quarterly ledgers (<code>committee_cd</code>, year, Q1&ndash;Q4)
+            with Schedule F loans (<code>LOANREC</code>/<code>LOANREP</code>)
+            and Schedule E in-kind contributions (<code>INK</code>) tracked
+            outside cash operating totals and <code>cash_on_hand</code> omitted.
+            Dataset <code>966</code> Form Ind-Exp independent expenditures
+            populate Targeted Independent Expenditures with explicit
+            Support/Oppose candidate and ballot attribution while stripping
+            contact emails. Committees below the $1,000 threshold (Iowa Code
+            &sect; 68A.102) and federal FEC committees are excluded.
+          </li>
+          <li>
+            <strong>Alabama Secretary of State (FCPA) Coverage Exclusions:</strong>{" "}
+            Daily-updated annual FCPA ZIP extracts (Cash Contributions, In-Kind
+            Contributions, Other Receipts, and Expenditures resolved dynamically
+            from the FCPA download catalog) publish transaction-level rows
+            without a separate cover-sheet summary file or report ID. In-kind
+            rows duplicated between Cash Contributions and In-Kind Contributions
+            are deduplicated by <code>ContributionID</code> while preserving{" "}
+            <code>NatureOfInKindContribution</code>; transactions are grouped
+            into disjoint monthly ledgers (<code>CommitteeId</code>,{" "}
+            <code>YYYY-MM</code>) with in-kind contributions, loans, loan
+            repayments, returned contributions/receipts, and refunds separated
+            from operating cash totals and <code>cash_on_hand</code> omitted.
+            Loan endorser addresses are strictly excluded from public views.
+            Sub-$1,000 threshold filers (Ala. Code &sect; 17-5-4) and federal
+            FEC committees are excluded.
+          </li>
+          <li>
+            <strong>Louisiana Board of Ethics Coverage Exclusions:</strong>{" "}
+            Daily 4-year bulk CSV downloads (
+            <code>Contributions_2024_to_2027.csv</code>,{" "}
+            <code>Expenditures_2024_to_2027.csv</code>,{" "}
+            <code>Loans_2024_to_2027.csv</code>) are filtered to all{" "}
+            <code>ReportNumber</code> (<code>LA-*</code>) filings with 2026
+            activity (retaining every line of each 2026-active report) without a
+            separate cover-sheet totals file. Operating raised and spent totals
+            are schedule-derived with loans (<code>loans_cents</code>) and
+            in-kind contributions (<code>inkind_cents</code>) tracked separately
+            and <code>cash_on_hand</code> omitted; 48-hour special notices (
+            <code>F103</code>, <code>F203</code>, <code>F301</code>,{" "}
+            <code>F306</code>, <code>F104</code>) link via{" "}
+            <code>covered_by_report_id</code>, and Form <code>F305</code>/
+            <code>F306</code> and PAC <code>F202</code> Schedule <code>E-1</code>{" "}
+            third-party candidate-advocacy rows feed{" "}
+            <code>v_targeted_ies</code>. Legacy scanned paper-only filings and
+            federal FEC committees are excluded.
+          </li>
+          <li>
+            <strong>Kentucky Registry of Election Finance (KREF) Coverage Exclusions:</strong>{" "}
+            Tracks 2026 state and local candidate, campaign committee, permanent
+            PAC, county executive committee, caucus, and independent expenditure
+            filings published via KREF direct CSV exports (
+            <code>ExportContributors</code>, <code>Export</code>,{" "}
+            <code>ExportIndependentExpenditures</code>,{" "}
+            <code>ExportOrganizationSearch</code>, and{" "}
+            <code>ExportSearch</code>) grouped by{" "}
+            <code>(committee, Election Date, Statement Type)</code> with
+            disjoint statutory KRS 121.180 windows. Cash operating totals are
+            schedule-derived; loans/loan repayments, candidate debt assumptions,
+            and in-kind receipts/disbursements sit outside cash operating sums
+            with <code>cash_on_hand</code> omitted. For committees reporting in
+            both <code>Export</code> (
+            <code>Is Independent Expenditure=True</code>) and{" "}
+            <code>ExportIndependentExpenditures</code>, periodic IE rows are
+            excluded as <code>EXPEND_IE_DUP</code> so Support/Oppose Targeted
+            IEs are never double-counted. Contributor/officer street addresses
+            are isolated in <code>raw_street_address</code>, and KREF spouse
+            personal fields and officer phone numbers are discarded. Federal FEC
+            committees and KRS 121.180(1) $3,000 spending-exempt candidates have
+            separate or reduced reporting obligations.
+          </li>
+          <li>
             <strong>Virginia SBE (Access-Gated / Currently Paused):</strong>{" "}
             Virginia Department of Elections CSV endpoints (
             <code>apps.elections.virginia.gov</code>) are currently excluded
@@ -351,6 +496,17 @@ export default async function DisclosureAboutPage() {
             with <code>unable to get local issuer certificate</code>). Per
             security policy, we never disable TLS verification; Hawaii (
             <code>hi_csc</code>) is ingested in its place.
+          </li>
+          <li>
+            <strong>Maine Ethics Commission (Access-Gated / Currently Paused):</strong>{" "}
+            Maine campaign finance portals (
+            <code>mainecampaignfinancedisclosure.com</code> and{" "}
+            <code>maine.gov/ethics</code>) are currently excluded because
+            upstream Cloudflare and AWS CloudFront edge protections return{" "}
+            <code>HTTP 403 Forbidden</code> to polite, unauthenticated
+            automated clients. Per portal policy, we never circumvent WAFs or
+            bot challenges; Kentucky (<code>ky_kref</code>) is ingested in its
+            place.
           </li>
         </ul>
         <p className="small" style={{ marginBottom: 0 }}>

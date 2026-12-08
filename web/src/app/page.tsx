@@ -164,7 +164,7 @@ export default async function HomePage({
          FROM v_current_reports cr
          WHERE cr.source_system = s.active_source_system
          ORDER BY cr.agency_filed_at DESC NULLS LAST, cr.first_seen_at DESC
-         LIMIT 6
+         LIMIT 4
        ) r
        ORDER BY r.agency_filed_at DESC NULLS LAST, r.first_seen_at DESC
        LIMIT 60`
