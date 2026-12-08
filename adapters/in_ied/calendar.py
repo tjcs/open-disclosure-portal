@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 
 from adapters.base import ExpectedFilingRule
 
-IN_TZ = ZoneInfo("America/Indianapolis")
+IN_TZ = ZoneInfo("America/Indiana/Indianapolis")
 
 
 def _nth_weekday(year: int, month: int, weekday: int, n: int) -> date:

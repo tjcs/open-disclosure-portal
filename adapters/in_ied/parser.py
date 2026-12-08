@@ -29,7 +29,7 @@ from adapters.in_ied.schemas import iter_in_lenient_csv_rows
 from odp.models import compute_row_fingerprint
 
 IN_SOURCE_SYSTEM = "in_ied"
-IN_TZ = ZoneInfo("America/Indianapolis")
+IN_TZ = ZoneInfo("America/Indiana/Indianapolis")
 
 IN_OFFICIAL_COMMITTEE_BASE = (
     "https://campaignfinance.in.gov/PublicSite/SearchPages/CommitteeDetail.aspx"
